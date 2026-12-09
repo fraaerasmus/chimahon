@@ -367,6 +367,13 @@ changelog is `CHANGELOG.md` (kept as a byte-clean mirror).
   available. Upstream moved `lookupWithSearchResolution` into `DictionaryRepository`, so the
   fork no longer widens it. Upstream's Korean analyzer runs through the fork's
   `GenericLookup` branch like every other deinflector.
+- Upstream v2.5.6 merge (2026-12-08): nine conflicts. Upstream's long press can now toggle
+  the controls; that check runs first and the fork's long-press choice (double speed or
+  screenshot) follows it. Upstream's subtitle lookup dismisses through the tap handler
+  instead of a full-screen click layer; the key word cursor and its highlight are threaded
+  onto that. Upstream's Yomitan non-lemma resolution sits after the fork's `GenericLookup`
+  branch, which already follows form-of entries to their lemma. OCR taps on the screen
+  overlay keep starting at the word start and use upstream's per-line anchor.
 
 ## Dropped (superseded by upstream)
 
@@ -381,3 +388,16 @@ changelog is `CHANGELOG.md` (kept as a byte-clean mirror).
   line falling through to the gestures (dropped 2026-11-16): upstream v2.5.0 no longer draws
   the subtitles in Compose. mpv applies the position itself, and upstream's gesture handler
   only takes a touch for a lookup when it lands on a character.
+- Sentence audio from authenticated stream URLs (dropped 2026-12-08): upstream v2.5.6 mines
+  sentence audio from the stream mpv is playing and forwards the source's headers without
+  validating the URL, so Jellyfin `api_key` queries and extra auth headers work without the
+  fork's carve-outs (`SentenceAudioInput` is gone).
+- Subtitle side list centring, following and selectable text (dropped 2026-12-08): upstream
+  v2.5.6 rebuilt the list. It centres with the viewport offsets, follows the active or
+  nearest line and stops following while you scroll, and a long press on a line looks the
+  word up (or copies the line) with a copy button on the active row. The fork's
+  `SelectionContainer` would fight that long press, so the system text menu on the list is
+  gone.
+- French recursive lookups in the OCR popup (dropped 2026-12-08): upstream v2.5.6 cleans
+  recursive queries per script and keeps Latin-script words, apostrophes inside a word
+  included, which covers the fork's French carve-out.

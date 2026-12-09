@@ -133,7 +133,15 @@ fun PlayerControls(
     val currentBrightness by viewModel.currentBrightness.collectAsState()
     val subtitlesVisible by viewModel.subtitlesVisible.collectAsState()
     val subtitleCues by viewModel.subtitleCues.collectAsState()
+    val activeSubtitleCueIndices by viewModel.activeSubtitleCueIndices.collectAsState()
     val activeSubtitleCueIndex by viewModel.activeSubtitleCueIndex.collectAsState()
+    val nearestSubtitleCueIndex by viewModel.nearestSubtitleCueIndex.collectAsState()
+    val subtitleListTrack by viewModel.subtitleListTrack.collectAsState()
+    val subtitleListEmptyReason by viewModel.subtitleListEmptyReason.collectAsState()
+    val subtitleListTiming by viewModel.subtitleListTiming.collectAsState()
+    val subtitles by viewModel.subtitleTracks.collectAsState()
+    val selectedSubtitles by viewModel.selectedSubtitles.collectAsState()
+    val isCasting by viewModel.isCasting.collectAsState()
     val panel by viewModel.panelShown.collectAsState()
     // Custom -->
     val lookupProfile = chimahon.custom.player.rememberPlayerLookupProfile(viewModel)
@@ -154,6 +162,10 @@ fun PlayerControls(
         viewModel.wordCursor.end()
     }
     // Custom <--
+    val dismissSubtitleLookup = {
+        subtitleLookupRequest = null
+        if (!wasPlayerAlreadyPause) viewModel.unpause()
+    }
     val customButtons by viewModel.customButtons.collectAsState()
     val customButton by viewModel.primaryButton.collectAsState()
 
@@ -177,8 +189,7 @@ fun PlayerControls(
     )
     val openSubtitleLookup: (SubtitleLookupRequest) -> Unit = openSubtitleLookup@{ subtitleLookup ->
         if (subtitleLookupRequest?.matchesTap(subtitleLookup) == true) {
-            subtitleLookupRequest = null
-            if (!wasPlayerAlreadyPause) viewModel.unpause()
+            dismissSubtitleLookup()
             return@openSubtitleLookup
         }
         val currentPanel = viewModel.panelShown.value
@@ -191,6 +202,18 @@ fun PlayerControls(
             viewModel.dialogShown.value != Dialogs.None
         ) {
             return@openSubtitleLookup
+        }
+        if (subtitleLookupRequest == null) wasPlayerAlreadyPause = viewModel.paused.value
+        viewModel.pause()
+        subtitleLookupRequest = subtitleLookup
+    }
+    val openSubtitleListLookup: (SubtitleLookupRequest) -> Unit = openSubtitleListLookup@{ subtitleLookup ->
+        if (
+            viewModel.sheetShown.value != Sheets.None ||
+            viewModel.panelShown.value != Panels.SubtitleSideList ||
+            viewModel.dialogShown.value != Dialogs.None
+        ) {
+            return@openSubtitleListLookup
         }
         if (subtitleLookupRequest == null) wasPlayerAlreadyPause = viewModel.paused.value
         viewModel.pause()
@@ -212,12 +235,11 @@ fun PlayerControls(
         viewModel.requestOcr()
     }
     val lookupNativeSubtitle: (Float, Float, Int, Int) -> Boolean = { x, y, width, height ->
-        if (!subtitlesVisible || areControlsLocked || panel != Panels.None /* Custom --> */ && panel != Panels.SubtitleSideList /* Custom <-- */ ||
-            viewModel.sheetShown.value != Sheets.None || viewModel.dialogShown.value != Dialogs.None
+        val request = if (
+            subtitlesVisible && !areControlsLocked && (panel == Panels.None /* Custom --> */ || panel == Panels.SubtitleSideList /* Custom <-- */) &&
+            viewModel.sheetShown.value == Sheets.None && viewModel.dialogShown.value == Dialogs.None
         ) {
-            false
-        } else {
-            val request = sequenceOf("sub-text-geometry", "secondary-sub-text-geometry")
+            sequenceOf("sub-text-geometry", "secondary-sub-text-geometry")
                 .mapNotNull { property ->
                     NativeSubtitleGeometry.parse(MPVLib.getPropertyString(property))
                         ?.lookupAt(x, y, width, height, property)
@@ -226,8 +248,19 @@ fun PlayerControls(
                 // Custom -->
                 ?.let { chimahon.custom.player.NativeSubtitleLookup.startingAtWord(it, lookupProfile.languageCode) }
                 // Custom <--
-            if (request != null) openSubtitleLookup(request)
-            request != null
+        } else {
+            null
+        }
+        when {
+            request != null -> {
+                openSubtitleLookup(request)
+                true
+            }
+            subtitleLookupRequest != null -> {
+                dismissSubtitleLookup()
+                true
+            }
+            else -> false
         }
     }
     GestureHandler(
@@ -239,29 +272,21 @@ fun PlayerControls(
     // Custom -->
     chimahon.custom.player.NativeWordCursorEffects(viewModel.wordCursor, wordCursor, lookupNativeSubtitle)
     // Custom <--
-    Box(Modifier.fillMaxSize()) {
-        if (subtitleLookupRequest != null) {
-            Box(Modifier.fillMaxSize().clickable {
-                subtitleLookupRequest = null
-                if (!wasPlayerAlreadyPause) viewModel.unpause()
-            })
-        }
-        val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-        // Custom -->
-        // With no popup open, the word under the key cursor is the one highlighted.
-        val view = androidx.compose.ui.platform.LocalView.current
-        val cursorHighlight = wordCursor?.let {
-            chimahon.custom.player.NativeSubtitleLookup.highlight(it, view.width, view.height)
-        }
-        // Custom <--
-        Canvas(Modifier.fillMaxSize()) {
-            val request = subtitleLookupRequest /* Custom --> */ ?: cursorHighlight /* Custom <-- */ ?: return@Canvas
-            if (request.matchedCharCount <= 0) return@Canvas
-            val start = request.charOffset + request.matchOffset
-            val end = start + request.matchedCharCount
-            request.nativeRectangles.mergedHighlightBounds(start, end).forEach {
-                drawRect(highlightColor, it.topLeft, it.size)
-            }
+    val highlightColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    // Custom -->
+    // With no popup open, the word under the key cursor is the one highlighted.
+    val view = androidx.compose.ui.platform.LocalView.current
+    val cursorHighlight = wordCursor?.let {
+        chimahon.custom.player.NativeSubtitleLookup.highlight(it, view.width, view.height)
+    }
+    // Custom <--
+    Canvas(Modifier.fillMaxSize()) {
+        val request = subtitleLookupRequest /* Custom --> */ ?: cursorHighlight /* Custom <-- */ ?: return@Canvas
+        if (request.matchedCharCount <= 0) return@Canvas
+        val start = request.charOffset + request.matchOffset
+        val end = start + request.matchedCharCount
+        request.nativeRectangles.mergedHighlightBounds(start, end).forEach {
+            drawRect(highlightColor, it.topLeft, it.size)
         }
     }
     DoubleTapToSeekOvals(doubleTapSeekAmount, seekText, interactionSource)
@@ -498,7 +523,7 @@ fun PlayerControls(
                     )
                 }
                 AnimatedVisibility(
-                    controlsShown && !areControlsLocked,
+                    controlsShown && !areControlsLocked && !isCasting && subtitles.isNotEmpty(),
                     enter = fadeIn(playerControlsEnterAnimationSpec()),
                     exit = fadeOut(playerControlsExitAnimationSpec()),
                     modifier = Modifier.constrainAs(rightSideSubtitleButtons) {
@@ -703,8 +728,6 @@ fun PlayerControls(
 
         val sheetShown by viewModel.sheetShown.collectAsState()
         val dismissSheet by viewModel.dismissSheet.collectAsState()
-        val subtitles by viewModel.subtitleTracks.collectAsState()
-        val selectedSubtitles by viewModel.selectedSubtitles.collectAsState()
         val jimakuState by viewModel.jimakuState.collectAsState()
         val anime by viewModel.currentAnime.collectAsState()
         val currentEpisode by viewModel.currentEpisode.collectAsState()
@@ -783,16 +806,21 @@ fun PlayerControls(
         )
         PlayerPanels(
             panelShown = panel,
-            subtitleCues = subtitleCues.toImmutableList(),
+            subtitleCues = subtitleCues,
+            activeSubtitleCueIndices = activeSubtitleCueIndices,
             activeSubtitleCueIndex = activeSubtitleCueIndex,
+            nearestSubtitleCueIndex = nearestSubtitleCueIndex,
+            subtitleListTrack = subtitleListTrack,
+            hasSecondarySubtitle = selectedSubtitles.second != -1,
+            subtitleListEmptyReason = subtitleListEmptyReason,
+            subtitleListTiming = subtitleListTiming,
             animeId = anime?.id,
             episodeId = currentEpisode?.id,
+            onSelectSubtitleListTrack = viewModel::setSubtitleListTrack,
             onSelectSubtitleCue = viewModel::selectSubtitleCue,
+            onLookupSubtitleCueWord = openSubtitleListLookup,
             onSubtitleRegexFiltersChanged = viewModel::refreshSubtitleRegexFilters,
             onDismissRequest = { viewModel.showPanel(Panels.None) },
-            // Custom -->
-            subtitlePositionSeconds = { viewModel.pos.value.toDouble() },
-            // Custom <--
         )
 
         val activity = LocalContext.current as PlayerActivity
@@ -814,13 +842,24 @@ fun PlayerControls(
             onDismissRequest = { viewModel.showDialog(Dialogs.None) },
         )
 
+        if (subtitleLookupRequest != null && panel != Panels.None) {
+            val lookupBackdropInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = lookupBackdropInteraction,
+                        indication = null,
+                    ) {
+                        dismissSubtitleLookup()
+                    },
+            )
+        }
+
         PlayerSubtitleLookupPopup(
             viewModel = viewModel,
             request = subtitleLookupRequest,
-            onDismiss = {
-                subtitleLookupRequest = null
-                if (!wasPlayerAlreadyPause) viewModel.unpause()
-            },
+            onDismiss = dismissSubtitleLookup,
             onTermMatched = { count, offset ->
                 subtitleLookupRequest = subtitleLookupRequest?.copy(
                     matchedCharCount = count,
@@ -850,12 +889,11 @@ fun PlayerControls(
     }
 }
 
-private fun SubtitleLookupRequest.matchesTap(selection: SubtitleLookupRequest): Boolean {
-    if (nativeCueKey != selection.nativeCueKey || fullText != selection.fullText || fullText.isEmpty()) return false
-    val start = (charOffset + matchOffset).coerceIn(0, fullText.lastIndex)
-    val end = (start + matchedCharCount.coerceAtLeast(1)).coerceAtMost(fullText.length)
-    return selection.tapCharOffset in start until end ||
-        (selection.lookupString == lookupString && selection.tapCharOffset == tapCharOffset)
+internal fun SubtitleLookupRequest.matchesTap(selection: SubtitleLookupRequest): Boolean {
+    return fullText.isNotEmpty() &&
+        nativeCueKey == selection.nativeCueKey &&
+        fullText == selection.fullText &&
+        tapCharOffset == selection.tapCharOffset
 }
 
 fun <T> playerControlsExitAnimationSpec(): FiniteAnimationSpec<T> = tween(

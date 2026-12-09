@@ -22,6 +22,7 @@ import chimahon.novel.data.FontManager
 import eu.kanade.domain.ui.UiPreferences
 import eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences
 import eu.kanade.tachiyomi.ui.dictionary.getDictionaryColorScheme
+import eu.kanade.tachiyomi.ui.dictionary.getDictionarySourceTitle
 import eu.kanade.tachiyomi.ui.dictionary.getDictionaryTitle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
@@ -75,7 +76,9 @@ internal fun rememberDictionaryRenderAppearance(eInkMode: Boolean): DictionaryRe
 internal fun rememberDictionaryPlanBuilder(width: Int, fontSize: Int, eInkMode: Boolean,
     customCss: String, profile: AnkiProfile, groupTerms: Boolean,
     cardOptions: NativeCardOptions = NativeCardOptions(),
-    suppliedAppearance: DictionaryRenderAppearance? = null): DictionaryPlanBuilder {
+    suppliedAppearance: DictionaryRenderAppearance? = null,
+    compactGlossary: Boolean = false,
+    compactTags: Boolean = false): DictionaryPlanBuilder {
     val context = LocalContext.current
     val environment = LocalDictionaryRenderEnvironment.current
     val appearance = suppliedAppearance ?: rememberDictionaryRenderAppearance(eInkMode)
@@ -89,14 +92,18 @@ internal fun rememberDictionaryPlanBuilder(width: Int, fontSize: Int, eInkMode: 
             ?.takeIf { runCatching { Typeface.createFromFile(it) }.isSuccess }
     }
     val fontFiles = customFont?.let { listOf(it.absolutePath to 0) } ?: emptyList()
-    val customFamily = remember(customFont) {
+    val isSystemSerif = fontFamily == "System Serif"
+    val defaultFontFamily = if (isSystemSerif) "serif" else "sans-serif"
+    val customFamily = remember(customFont, isSystemSerif) {
         customFont?.let { runCatching { FontFamily(Font(it)) }.getOrNull() }
+            ?: if (isSystemSerif) FontFamily.Serif else null
     }
     val language = nativeLanguageTag(profile.languageCode)
-    return remember(context, environment, appearance, density, direction, resolver, width, fontSize, customCss, profile, groupTerms, cardOptions, fontFamily, customFont, customFamily) {
+    return remember(context, environment, appearance, density, direction, resolver, width, fontSize, customCss, profile, groupTerms, cardOptions, fontFamily, customFont, customFamily, defaultFontFamily, compactGlossary, compactTags) {
         DictionaryPlanBuilder(context, appearance,
             NativeGlossaryLayoutContext(dictionaryBaseStyle(appearance.onBg, fontSize, customFamily), density, direction,
-                resolver, appearance.secondary, appearance.border, width, fontFiles, language, customFamily), customCss, profile, groupTerms, cardOptions) { name ->
+                resolver, appearance.secondary, appearance.border, width, fontFiles, language, customFamily,
+                compactGlossary, compactTags, defaultFontFamily), customCss, profile, groupTerms, cardOptions) { name ->
             if (environment == null) getDictionaryTitle(context, name) else environment.dictionaryTitles[name] ?: name
         }
     }
@@ -172,6 +179,9 @@ internal class DictionaryPlanBuilder(
         if (layout.border != other.layout.border) add("borderColor")
         if (layout.fontFiles != other.layout.fontFiles) add("fontFiles")
         if (layout.language != other.layout.language) add("language")
+        if (layout.defaultFontFamily != other.layout.defaultFontFamily) add("defaultFontFamily")
+        if (layout.compactGlossary != other.layout.compactGlossary) add("compactGlossary")
+        if (layout.compactTags != other.layout.compactTags) add("compactTags")
     }
 
     fun compatible(other: DictionaryPlanBuilder): Boolean = context === other.context &&
@@ -179,7 +189,9 @@ internal class DictionaryPlanBuilder(
         layout.style == other.layout.style && layout.density == other.layout.density && layout.direction == other.layout.direction &&
         layout.resolver === other.layout.resolver && layout.viewportWidth == other.layout.viewportWidth &&
         layout.secondary == other.layout.secondary && layout.border == other.layout.border &&
-        layout.fontFiles == other.layout.fontFiles && layout.language == other.layout.language
+        layout.fontFiles == other.layout.fontFiles && layout.language == other.layout.language &&
+        layout.defaultFontFamily == other.layout.defaultFontFamily &&
+        layout.compactGlossary == other.layout.compactGlossary && layout.compactTags == other.layout.compactTags
 
     fun start(scope: CoroutineScope, results: List<LookupResult>, styles: List<DictionaryStyle>, id: Long,
         cards: DictionaryCardPreparation?, entryJsons: List<String>?,
@@ -202,14 +214,15 @@ internal class DictionaryPlanBuilder(
         cards: DictionaryCardPreparation?, entryJsons: List<String>?, planId: Long = NativeRenderDiagnostics.nextPlanId(),
         onPartial: (RenderPlan) -> Unit = {},
         firstFrame: java.util.concurrent.CountDownLatch = java.util.concurrent.CountDownLatch(0)): RenderPlan {
-        NativeRenderDiagnostics.mark(id, planId, "plan.config", "schema=native-cpp-draw-v1 widthPolicy=assigned tablePolicy=allocated-grid rubyLookup=base-only workerLimit=$glossaryWorkerCount popupWidth=${layout.viewportWidth} fontSize=${layout.style.fontSize.value} density=${layout.density.density} fontScale=${layout.density.fontScale} direction=${layout.direction} results=${results.size}")
+        NativeRenderDiagnostics.mark(id, planId, "plan.config", "schema=native-cpp-draw-v1 widthPolicy=assigned tablePolicy=allocated-grid rubyLookup=base-only workerLimit=$glossaryWorkerCount popupWidth=${layout.viewportWidth} fontSize=${layout.style.fontSize.value} density=${layout.density.density} fontScale=${layout.density.fontScale} direction=${layout.direction} compact=${layout.compactGlossary} compactTags=${layout.compactTags} results=${results.size}")
         val plan = NativeRenderDiagnostics.elapsed(id, planId, "plan.prepare") {
             val (cssMap, planCards) = NativeRenderDiagnostics.elapsed(id, planId, "plan.inputs.await") {
                 coroutineScope {
                     val css = async { NativeRenderDiagnostics.section(id, planId, "plan.css") { buildParsedCssMap(styles, customCss, context, appearance.variables) } }
                     val parsed = if (cards != null) NativeRenderDiagnostics.elapsed(id, planId, "plan.cards.await") { cards.await() }
                     else NativeRenderDiagnostics.elapsed(id, planId, "plan.cards_parse") {
-                        val priority = profile.dictionaryOrder.map(resolveTitle).withIndex().associate { it.value to it.index }
+                        val priority = profile.dictionaryOrder.map { getDictionarySourceTitle(context, it) }
+                            .withIndex().associate { it.value to it.index }
                         buildCards(results, groupTerms, resolveTitle, priority, id)
                     }
                     css.await() to parsed
@@ -227,7 +240,7 @@ internal class DictionaryPlanBuilder(
             NativeRenderDiagnostics.elapsed(id, planId, "plan.work.build") {
                 val cardTheme = NativeCardTheme(appearance)
                 for (card in planCards) {
-                    val built = buildCard(card, cssMap, layout, profile, cardTheme, cardOptions)
+                    val built = buildCard(card, cssMap, layout, profile, cardTheme, cardOptions, resolveTitle)
                     presentation.add(built.shown)
                     cardPieces.add(built.pieces)
                     val items = ArrayList<GlossaryLayoutWork>()
@@ -324,17 +337,28 @@ private class BuiltCard(
 /** One card's presentation and native pieces; independent of every other card. */
 private fun buildCard(card: TermCard, cssMap: Map<String, ParsedCss>,
     layout: NativeGlossaryLayoutContext, profile: AnkiProfile,
-    cardTheme: NativeCardTheme, cardOptions: NativeCardOptions): BuiltCard {
+    cardTheme: NativeCardTheme, cardOptions: NativeCardOptions,
+    resolveTitle: (String) -> String): BuiltCard {
     val customOpen = customOpenDictionaryNames(card, profile)
     val groups = ArrayList<GlossaryPresentation>(card.dictGroups.size)
     for ((groupIndex, group) in card.dictGroups.withIndex()) {
         val expanded = dictionaryInitiallyExpanded(group, groupIndex, profile.dictionaryCollapseMode, customOpen)
         val css = cssMap[group.dictName] ?: cssMap[group.dictName.lowercase()] ?: cssMap[""] ?: ParsedCss.EMPTY
         val width = layout.glossaryWidth(group.glosses.size != 1)
-        groups.add(GlossaryPresentation(css, width, expanded, group.glosses.map { gloss ->
-            gloss.definitionTags.split(definitionTagWhitespace).filter { it.isNotBlank() }.take(8)
-        }))
+        val seenTags = if (layout.compactTags) HashSet<String>() else null
+        val definitionTags = group.glosses.map { gloss ->
+            val tags = gloss.definitionTags.split(definitionTagWhitespace).filter { it.isNotBlank() }
+            if (seenTags == null) {
+                tags.take(8)
+            } else {
+                // Keep the first occurrence of a repeated tag within this dictionary group.
+                val shown = tags.distinct().filter { it !in seenTags }.take(8)
+                seenTags.addAll(shown)
+                shown
+            }
+        }
+        groups.add(GlossaryPresentation(css, width, expanded, definitionTags))
     }
     val shown = TermCardPresentation(customOpen, groups)
-    return BuiltCard(shown, groups, nativeCardPieces(card, shown, layout, cardTheme, cardOptions))
+    return BuiltCard(shown, groups, nativeCardPieces(card, shown, layout, cardTheme, cardOptions, resolveTitle))
 }

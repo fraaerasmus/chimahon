@@ -83,13 +83,14 @@ Ways to keep a hook thin, all in use:
 
 - **Wrap without re-indenting.** To put upstream code inside a wrapper, open and close the
   wrapper in fenced lines and leave the lines between as they are. See
-  `ProvideServerUploadAction` in `ui/manga/MangaScreen.kt` and the `SelectionContainer` in
-  `SubtitleListPanel.kt`. The indentation looks off; the merge stays clean.
+  `ProvideServerUploadAction` in `ui/manga/MangaScreen.kt`. The indentation looks off; the
+  merge stays clean.
 - **A branch ahead of upstream's.** To replace a branch of an `if` chain, add a fenced branch
   with the same condition in front of it and leave upstream's branch in place, unreached. See
   `GenericLookup` in `DictionaryRepository.kt`.
 - **Carve out inline.** To exempt one case from upstream's logic, add a fenced term to its
-  condition instead of rewriting the block. See the French carve-outs in `OcrLookupPopup.kt`.
+  condition instead of rewriting the block. See the subtitle side list exemption in
+  `lookupNativeSubtitle` in `PlayerControls.kt`.
 - **Supply through a CompositionLocal.** To add something to a composable several layers down,
   provide it at the top and read it at the bottom. See `LocalCustomMangaActions`.
 - **One registration point.** New services go in `CustomModule`, new strings in
@@ -138,7 +139,6 @@ the merge conflicts here and the fork side has to be updated by hand.
 | `ui/youtube/YouTubeBrowserScreen.kt` | `goBack()`, the back and close buttons, the target / latest / home chain | `YouTubeBrowserNavigation`, `YouTubeBrowserStart` |
 | `ui/youtube/YouTubeResolver.kt` | the subtitle and audio track lists in `resolveVideo` | `YouTubeStreamSelection` |
 | `ui/player/controls/PlayerControls.kt` | the lookup string `NativeSubtitleGeometry.lookupAt` takes from the tapped character | `NativeSubtitleLookup.startingAtWord` |
-| `ui/player/controls/components/panels/SubtitleListPanel.kt` | the scroll-to-active effect, the centred scroll delta, `clickable` on a row | `FollowActiveCue`, `centeredScrollDelta`, `tapLeavingLongPress` |
 | `ui/player/controls/GestureHandler.kt` | the `areControlsLocked` state, the long-press guard and its screenshot body | `rememberCustomGestureConfig`, the rest fenced in place |
 | `presentation/more/settings/screen/player/PlayerSettingsGesturesScreen.kt` | `enabled = !subtitleSwipeControls` on the two slider switches | `CustomGestureSettings.slidersAvailable` |
 | `ui/reader/viewer/ReaderPageImageView.kt`, `ui/dictionary/ScreenLookupOverlayController.kt`, `ui/player/controls/PlayerVideoOcrOverlay.kt` | lookups starting at the tapped character | `OcrLookup.selectionAt`, `OcrLookup.orderedSelectionAt` |
@@ -187,11 +187,11 @@ copy a small constant instead):
   in `PlayerViewModel` because it needs the view model's private state.
 - **Player gestures, reporting and assets:** `chimahon/custom/player`. Gesture options
   (`CustomGesturePreferences`, `CustomGestureConfig`, `CustomGestureSettings`,
-  `CustomPlayerEnums`), the subtitle list (`SubtitleListSupport`), the lookup
+  `CustomPlayerEnums`), the lookup
   profile (`rememberPlayerLookupProfile`), word starts, the key cursor and the secondary line on
   mpv's subtitles (`NativeSubtitleLookup`), media session state and Jellyfin reporting
   (`PlayerSessionReporters`, `JellyfinPlaybackReporter`), the mpv asset self-heal
-  (`PlayerAssets`) and the sentence-audio header list (`SentenceAudioInput`). The Jellyfin
+  (`PlayerAssets`). The Jellyfin
   reporter follows mpv's file-loaded event in the activity. The YouTube one
   (`YouTubeWatchHistorySync`) lives in the view model on purpose: the activity is recreated
   when a gamepad or keyboard connects, the view model is not, and a session restarted
