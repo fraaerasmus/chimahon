@@ -38,6 +38,9 @@ public data class NativeSelectionController(
     val onSelectAll: () -> Unit,
     val onLookup: (() -> Unit)?,
     val onClear: () -> Unit,
+    val onShare: (() -> Unit)? = null,
+    val processTextActions: List<ExternalTextAction> = emptyList(),
+    val onProcessText: ((ExternalTextAction) -> Unit)? = null,
 )
 
 public fun createNativeGlossaryView(context: Context, document: NativeGlossaryDocument): NativeGlossaryView =
@@ -61,6 +64,9 @@ public class NativeGlossaryView(context: Context) : View(context) {
     private var recursiveLookup: ((NativeGlossaryHit) -> Unit)? = null
     private var recursiveSelection: NativeRecursiveSelection? = null
     private var selectionRects: List<RectF> = emptyList()
+    private var pressedRects: List<RectF> = emptyList()
+    private var pressedIsDisclosure = false
+    private var pressedAccentStripe = false
     private var textSelectionSurface: NativeCommandSurface? = null
     private var textSelectionStart = -1
     private var textSelectionEnd = -1
@@ -68,6 +74,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
     private var textSelectionString = ""
     private var activeDragHandle = 0
     private var actionMode: ActionMode? = null
+    private var activeProcessTextActions: List<ExternalTextAction> = emptyList()
     private val handlePath = Path()
     private var longPressed = false
     private val longPress = Runnable {
@@ -75,6 +82,8 @@ public class NativeGlossaryView(context: Context) : View(context) {
         val disclosure = hit?.disclosure
         if (disclosure != null && longAction != null) {
             longPressed = true
+            clearPressed()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             longAction?.invoke(disclosure)
             return@Runnable
         }
@@ -104,11 +113,13 @@ public class NativeGlossaryView(context: Context) : View(context) {
     private val chromePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val viewport = Rect()
     private val visibleRasterBounds = Rect()
-    private val previousRasterBounds = Rect()
+    private val drawnRasterBounds = Rect()
+    private val composeVisibleBounds = Rect()
+    private var hasComposeVisibleBounds = false
     private val viewportListener = android.view.ViewTreeObserver.OnPreDrawListener {
-        if (!getLocalVisibleRect(visibleRasterBounds)) visibleRasterBounds.setEmpty()
-        if (previousRasterBounds != visibleRasterBounds) {
-            previousRasterBounds.set(visibleRasterBounds)
+        if (!hasComposeVisibleBounds && getLocalVisibleRect(visibleRasterBounds) &&
+            !drawnRasterBounds.contains(visibleRasterBounds)
+        ) {
             invalidate()
         }
         true
@@ -124,6 +135,8 @@ public class NativeGlossaryView(context: Context) : View(context) {
         isFocusableInTouchMode = true
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
     }
+
+    private val clearPressedFlash = Runnable { clearPressed() }
 
     private fun mark(value: NativeGlossaryDocument, phase: String, detail: String = "") {
         NativeRenderDiagnostics.mark(value.profilingId, value.profilingPlanId, phase,
@@ -146,14 +159,93 @@ public class NativeGlossaryView(context: Context) : View(context) {
         recursiveSelection = selection
         dictionary = name
         if (document !== value) {
+            clearPressed()
             clearRecursiveSelection()
             clearTextSelection()
             val resized = document?.width != value.width || document?.height != value.height
             document = value
+            drawnRasterBounds.setEmpty()
+            if (resized) {
+                hasComposeVisibleBounds = false
+                requestLayout()
+            }
             mark(value, "document.bind", "$name width=${value.width} height=${value.height} items=${value.items.size} resized=$resized attached=$isAttachedToWindow")
-            if (resized) requestLayout()
             invalidate()
         }
+    }
+
+    /** Called from Compose's `onGloballyPositioned` on every LazyColumn scroll frame. */
+    fun updateVisibleBounds(left: Int, top: Int, right: Int, bottom: Int) {
+        val maxW = document?.width ?: width
+        val maxH = document?.height ?: height
+        hasComposeVisibleBounds = true
+        if (maxW <= 0 || maxH <= 0 || right <= left || bottom <= top) {
+            composeVisibleBounds.setEmpty()
+            return
+        }
+        composeVisibleBounds.set(
+            left.coerceIn(0, maxW),
+            top.coerceIn(0, maxH),
+            right.coerceIn(0, maxW),
+            bottom.coerceIn(0, maxH),
+        )
+        if (!composeVisibleBounds.isEmpty && !drawnRasterBounds.contains(composeVisibleBounds)) {
+            invalidate()
+        }
+    }
+
+    private fun resolveDrawBounds(doc: NativeGlossaryDocument): Boolean {
+        val ok = if (hasComposeVisibleBounds) {
+            visibleRasterBounds.set(composeVisibleBounds)
+            !visibleRasterBounds.isEmpty
+        } else {
+            getLocalVisibleRect(visibleRasterBounds)
+        }
+        if (!ok) return false
+        val overscan = (128f * resources.displayMetrics.density).toInt()
+        visibleRasterBounds.set(
+            (visibleRasterBounds.left - overscan).coerceAtLeast(0),
+            (visibleRasterBounds.top - overscan).coerceAtLeast(0),
+            (visibleRasterBounds.right + overscan).coerceAtMost(doc.width),
+            (visibleRasterBounds.bottom + overscan).coerceAtMost(doc.height),
+        )
+        return !visibleRasterBounds.isEmpty
+    }
+
+    private fun clearPressed() {
+        removeCallbacks(clearPressedFlash)
+        if (pressedRects.isNotEmpty() || pressedIsDisclosure || pressedAccentStripe) {
+            pressedRects = emptyList()
+            pressedIsDisclosure = false
+            pressedAccentStripe = false
+            invalidate()
+        }
+    }
+
+    private fun updatePressedHighlight(x: Float, y: Float) {
+        val hit = document?.hit(x, y) ?: return
+        when {
+            hit.details != null -> {
+                pressedRects = listOfNotNull(hit.pressBounds)
+                pressedIsDisclosure = true
+                pressedAccentStripe = false
+            }
+            hit.disclosure != null -> {
+                pressedRects = listOfNotNull(hit.pressBounds)
+                pressedIsDisclosure = true
+                pressedAccentStripe = hit.disclosure.attributes.properties["cardAction"].orEmpty().startsWith("group:")
+            }
+            hit.href != null || !hit.lookup.isNullOrBlank() -> {
+                val surface = hit.surface ?: document?.surfaceAt(x, y) ?: return
+                val range = surface.nearestCharRange(x, y) ?: return
+                if (range.size < 2 || range[1] <= range[0]) return
+                pressedRects = surface.rangeRects(range[0], range[1])
+                pressedIsDisclosure = false
+                pressedAccentStripe = false
+            }
+            else -> return
+        }
+        if (pressedRects.isNotEmpty()) invalidate()
     }
 
     internal fun clearRecursiveSelection() {
@@ -209,10 +301,12 @@ public class NativeGlossaryView(context: Context) : View(context) {
         if (drawn !== value) mark(value, "document.first_draw.begin")
         val checkpoint = canvas.save()
         if (isAttachedToWindow) {
-            if (!getLocalVisibleRect(visibleRasterBounds)) {
+            if (!resolveDrawBounds(value)) {
+                drawnRasterBounds.setEmpty()
                 canvas.restoreToCount(checkpoint)
                 return
             }
+            drawnRasterBounds.set(visibleRasterBounds)
             canvas.clipRect(visibleRasterBounds)
         }
         canvas.getClipBounds(viewport)
@@ -223,6 +317,27 @@ public class NativeGlossaryView(context: Context) : View(context) {
             for (item in value.items) {
                 if (item.y >= viewport.bottom || item.y + item.height <= viewport.top || item.x >= viewport.right || item.x + item.width <= viewport.left) continue
                 item.draw(canvas, chromePaint)
+            }
+            if (pressedRects.isNotEmpty()) {
+                val previousColor = chromePaint.color
+                val previousStyle = chromePaint.style
+                val density = resources.displayMetrics.density
+                val baseColor = recursiveSelection?.color ?: value.secondary.toArgb()
+                val corner = (if (pressedIsDisclosure) 4f else 2f) * density
+                chromePaint.color = (baseColor and 0x00FFFFFF) or (if (pressedIsDisclosure) 0x30000000 else 0x28000000)
+                chromePaint.style = Paint.Style.FILL
+                for (rect in pressedRects) {
+                    canvas.drawRoundRect(rect, corner, corner, chromePaint)
+                }
+                if (pressedAccentStripe) {
+                    val stripeW = 4f * density
+                    chromePaint.color = (baseColor and 0x00FFFFFF) or 0x99000000.toInt()
+                    for (rect in pressedRects) {
+                        canvas.drawRect(rect.left, rect.top, minOf(rect.right, rect.left + stripeW), rect.bottom, chromePaint)
+                    }
+                }
+                chromePaint.color = previousColor
+                chromePaint.style = previousStyle
             }
             if (textSelectionRects.isNotEmpty()) {
                 val previousColor = chromePaint.color
@@ -273,6 +388,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                removeCallbacks(clearPressedFlash)
                 downX = event.x; downY = event.y; dragged = false; longPressed = false
                 val dragHandle = hitSelectionHandle(event.x, event.y)
                 if (dragHandle != 0) {
@@ -282,6 +398,9 @@ public class NativeGlossaryView(context: Context) : View(context) {
                         actionMode?.hide(3000L)
                     }
                     return true
+                }
+                if (textSelectionSurface == null) {
+                    updatePressedHighlight(event.x, event.y)
                 }
                 postDelayed(longPress, ViewConfiguration.getLongPressTimeout().toLong())
                 return true
@@ -294,19 +413,26 @@ public class NativeGlossaryView(context: Context) : View(context) {
                 if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
                     dragged = true
                     removeCallbacks(longPress)
+                    clearPressed()
                 }
                 return true
             }
             MotionEvent.ACTION_UP -> {
                 removeCallbacks(longPress)
+                removeCallbacks(clearPressedFlash)
                 if (activeDragHandle != 0) {
+                    clearPressed()
                     activeDragHandle = 0
                     parent?.requestDisallowInterceptTouchEvent(false)
                     showSelectionActionMode()
                     return true
                 }
                 if (!dragged && !longPressed) {
+                    if (pressedRects.isNotEmpty()) {
+                        postDelayed(clearPressedFlash, 110L)
+                    }
                     if (textSelectionSurface != null) {
+                        clearPressed()
                         clearTextSelection()
                         performClick()
                         return true
@@ -319,19 +445,28 @@ public class NativeGlossaryView(context: Context) : View(context) {
                     } ?: hit?.lookup?.let {
                         if (recursiveLookup != null) {
                             val (tapX, tapY) = windowTapDp(event.x, event.y)
-                            val tapped = hit.copy(tapX = tapX, tapY = tapY)
+                            // Custom -->
+                            // In French the lookup starts at the word start and runs across words.
+                            val french = chimahon.custom.lookup.PopupTextLookup
+                                .at(hit.sentence, hit.sentenceOffset, recursiveSelection?.languageCode.orEmpty())
+                            // Custom <--
+                            val tapped = hit.copy(tapX = tapX, tapY = tapY/* Custom --> */, lookup = french?.text ?: hit.lookup, sentenceOffset = french?.sentenceOffset ?: hit.sentenceOffset/* Custom <-- */)
                             tapped.surface = hit.surface
-                            tapped.textOffset = hit.textOffset
+                            tapped.textOffset = hit.textOffset/* Custom --> */ - (french?.movedBack ?: 0)/* Custom <-- */
                             recursiveSelection?.select(this, tapped)
                             recursiveLookup?.invoke(tapped)
                         } else if (hit.kanji && kanjiLookup != null) kanjiLookup?.invoke(it) else lookup?.invoke(it)
                     }
                     performClick()
+                } else {
+                    clearPressed()
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
                 removeCallbacks(longPress)
+                removeCallbacks(clearPressedFlash)
+                clearPressed()
                 if (activeDragHandle != 0) {
                     activeDragHandle = 0
                     parent?.requestDisallowInterceptTouchEvent(false)
@@ -480,14 +615,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             val callback = object : ActionMode.Callback2() {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                    menu.add(Menu.NONE, MENU_COPY, 0, android.R.string.copy)
-                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                    menu.add(Menu.NONE, MENU_SELECT_ALL, 1, android.R.string.selectAll)
-                        .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                    if (recursiveLookup != null || lookup != null) {
-                        menu.add(Menu.NONE, MENU_LOOKUP, 2, "Lookup")
-                            .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
-                    }
+                    populateSelectionMenu(menu, useShowAsAction = true)
                     return true
                 }
 
@@ -500,6 +628,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
                 override fun onDestroyActionMode(mode: ActionMode) {
                     if (mode === actionMode) {
                         actionMode = null
+                        activeProcessTextActions = emptyList()
                         clearTextSelection(finishActionMode = false)
                     }
                 }
@@ -512,11 +641,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
         } else {
             val callback = object : ActionMode.Callback {
                 override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                    menu.add(Menu.NONE, MENU_COPY, 0, android.R.string.copy)
-                    menu.add(Menu.NONE, MENU_SELECT_ALL, 1, android.R.string.selectAll)
-                    if (recursiveLookup != null || lookup != null) {
-                        menu.add(Menu.NONE, MENU_LOOKUP, 2, "Lookup")
-                    }
+                    populateSelectionMenu(menu, useShowAsAction = false)
                     return true
                 }
 
@@ -529,6 +654,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
                 override fun onDestroyActionMode(mode: ActionMode) {
                     if (mode === actionMode) {
                         actionMode = null
+                        activeProcessTextActions = emptyList()
                         clearTextSelection(finishActionMode = false)
                     }
                 }
@@ -543,6 +669,37 @@ public class NativeGlossaryView(context: Context) : View(context) {
         }
     }
 
+    private fun populateSelectionMenu(menu: Menu, useShowAsAction: Boolean) {
+        val copyItem = menu.add(Menu.NONE, MENU_COPY, 0, android.R.string.copy)
+        val lookupItem = if (recursiveLookup != null || lookup != null) {
+            menu.add(Menu.NONE, MENU_LOOKUP, 1, "Lookup")
+        } else {
+            null
+        }
+        val shareItem = menu.add(Menu.NONE, MENU_SHARE, 2, "Share")
+        val selectAllItem = menu.add(Menu.NONE, MENU_SELECT_ALL, 3, android.R.string.selectAll)
+        if (useShowAsAction) {
+            copyItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+            lookupItem?.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            shareItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            selectAllItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+        }
+        val actions = queryProcessTextActions(context)
+        activeProcessTextActions = actions
+        actions.forEachIndexed { index, action ->
+            val item = menu.add(
+                Menu.NONE,
+                MENU_PROCESS_TEXT_BASE + index,
+                Menu.CATEGORY_SECONDARY + index,
+                action.label,
+            )
+            action.icon?.let { item.icon = it }
+            if (useShowAsAction) {
+                item.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            }
+        }
+    }
+
     private fun publishSelectionController() {
         val currentText = textSelectionString
         if (currentText.isEmpty() || textSelectionRects.isEmpty()) {
@@ -550,6 +707,7 @@ public class NativeGlossaryView(context: Context) : View(context) {
             return
         }
         val canLookup = recursiveLookup != null || lookup != null
+        val processTextActions = queryProcessTextActions(context)
         selectionControllerChanged?.invoke(
             NativeSelectionController(
                 text = currentText,
@@ -557,6 +715,9 @@ public class NativeGlossaryView(context: Context) : View(context) {
                 onSelectAll = { performSelectionSelectAll(mode = null) },
                 onLookup = if (canLookup) ({ performSelectionLookup() }) else null,
                 onClear = { clearTextSelection() },
+                onShare = { performSelectionShare() },
+                processTextActions = processTextActions,
+                onProcessText = { action -> performSelectionProcessText(action) },
             ),
         )
     }
@@ -621,6 +782,22 @@ public class NativeGlossaryView(context: Context) : View(context) {
         }
     }
 
+    private fun performSelectionShare() {
+        val chosen = textSelectionString.trim()
+        clearTextSelection()
+        if (chosen.isNotEmpty()) {
+            launchShareText(context, chosen)
+        }
+    }
+
+    private fun performSelectionProcessText(action: ExternalTextAction) {
+        val chosen = textSelectionString.trim()
+        clearTextSelection()
+        if (chosen.isNotEmpty()) {
+            launchProcessTextAction(context, action, chosen)
+        }
+    }
+
     private fun handleSelectionAction(itemId: Int, mode: ActionMode): Boolean {
         when (itemId) {
             MENU_COPY -> {
@@ -632,6 +809,15 @@ public class NativeGlossaryView(context: Context) : View(context) {
                 performSelectionLookup()
                 return true
             }
+            MENU_SHARE -> {
+                performSelectionShare()
+                return true
+            }
+        }
+        if (itemId >= MENU_PROCESS_TEXT_BASE) {
+            val action = activeProcessTextActions.getOrNull(itemId - MENU_PROCESS_TEXT_BASE) ?: return false
+            performSelectionProcessText(action)
+            return true
         }
         return false
     }
@@ -647,10 +833,13 @@ public class NativeGlossaryView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         removeCallbacks(longPress)
+        clearPressed()
         clearTextSelection()
         if (viewTreeObserver.isAlive) viewTreeObserver.removeOnPreDrawListener(viewportListener)
         document?.items?.filterIsInstance<NativeCommandSurface>()?.forEach { it.clearRaster() }
-        previousRasterBounds.setEmpty()
+        drawnRasterBounds.setEmpty()
+        composeVisibleBounds.setEmpty()
+        hasComposeVisibleBounds = false
         super.onDetachedFromWindow()
     }
 
@@ -692,6 +881,8 @@ public class NativeGlossaryView(context: Context) : View(context) {
         private const val MENU_COPY = 1
         private const val MENU_SELECT_ALL = 2
         private const val MENU_LOOKUP = 3
+        private const val MENU_SHARE = 4
+        private const val MENU_PROCESS_TEXT_BASE = 100
     }
 }
 

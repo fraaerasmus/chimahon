@@ -1,6 +1,8 @@
 package eu.kanade.tachiyomi.ui.dictionary
 
 import android.graphics.Bitmap
+import android.util.TypedValue
+import android.widget.TextView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,9 +22,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -30,26 +33,34 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import chimahon.ocr.OcrHitTester
 import chimahon.ocr.OcrNormalizedBounds
+import eu.kanade.tachiyomi.ui.dictionary.compose.launchProcessTextAction
+import eu.kanade.tachiyomi.ui.dictionary.compose.launchShareText
+import eu.kanade.tachiyomi.ui.dictionary.compose.queryProcessTextActions
 import eu.kanade.tachiyomi.ui.reader.viewer.OcrTextBlock
 import eu.kanade.tachiyomi.ui.reader.viewer.orderedLineIndices
 
@@ -374,18 +385,56 @@ fun BoxScope.OcrSelectionPanel(
             shadowElevation = 8.dp,
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                SelectionContainer(
+                val context = LocalContext.current
+                val textColorArgb = MaterialTheme.colorScheme.onSurface.toArgb()
+                var selectionView by remember { mutableStateOf<TextView?>(null) }
+                val processTextActions = remember(context) { queryProcessTextActions(context) }
+                var moreExpanded by remember { mutableStateOf(false) }
+                fun activeSelectionText(): String {
+                    val tv = selectionView
+                    if (tv != null && tv.hasSelection()) {
+                        val start = tv.selectionStart.coerceIn(0, tv.text.length)
+                        val end = tv.selectionEnd.coerceIn(0, tv.text.length)
+                        if (start != end) {
+                            val lo = minOf(start, end)
+                            val hi = maxOf(start, end)
+                            return tv.text.subSequence(lo, hi).toString()
+                        }
+                    }
+                    return state.text
+                }
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                 ) {
-                    Text(
-                        text = state.text,
-                        fontSize = 18.sp,
-                        lineHeight = 22.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
+                    // Use a native selectable TextView so Android's platform FloatingActionMode
+                    // provides ACTION_PROCESS_TEXT items (with <queries> visibility in the
+                    // manifest) and preserves Translate even after "Select All".
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth(),
+                        factory = { ctx ->
+                            TextView(ctx).apply {
+                                setTextIsSelectable(true)
+                                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                                setLineSpacing(
+                                    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 4f, resources.displayMetrics),
+                                    1f,
+                                )
+                                setTextColor(textColorArgb)
+                                text = state.text
+                                selectionView = this
+                            }
+                        },
+                        update = { tv ->
+                            selectionView = tv
+                            tv.setTextColor(textColorArgb)
+                            if (tv.text.toString() != state.text) {
+                                tv.text = state.text
+                            }
+                        },
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -398,7 +447,7 @@ fun BoxScope.OcrSelectionPanel(
                 ) {
                     TextButton(
                         onClick = {
-                            clipboardManager.setText(AnnotatedString(state.text))
+                            clipboardManager.setText(AnnotatedString(activeSelectionText()))
                             onDismiss()
                         },
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -408,12 +457,42 @@ fun BoxScope.OcrSelectionPanel(
                     if (onLookup != null) {
                         TextButton(
                             onClick = {
+                                val target = activeSelectionText()
                                 onDismiss()
-                                onLookup(state.text)
+                                onLookup(target)
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text("Lookup", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Box {
+                        TextButton(
+                            onClick = { moreExpanded = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text("More", style = MaterialTheme.typography.labelMedium)
+                        }
+                        DropdownMenu(
+                            expanded = moreExpanded,
+                            onDismissRequest = { moreExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Share") },
+                                onClick = {
+                                    moreExpanded = false
+                                    launchShareText(context, activeSelectionText())
+                                },
+                            )
+                            processTextActions.forEach { action ->
+                                DropdownMenuItem(
+                                    text = { Text(action.label) },
+                                    onClick = {
+                                        moreExpanded = false
+                                        launchProcessTextAction(context, action, activeSelectionText())
+                                    },
+                                )
+                            }
                         }
                     }
                     TextButton(

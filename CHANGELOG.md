@@ -4,6 +4,133 @@ All notable changes to Chimahon are documented here.
 
 The format follows a Keep a Changelog style and uses Semantic Versioning.
 
+## [v2.6.1]
+
+### Added
+
+- **Sync on Exiting Reader** trigger for manga, novel, and anime
+- Long-press the dictionary speaker button to pick which audio source to play from
+- Language-specific default word audio sources with a restore defaults option
+- Sync button in the anime subtitle list to align subtitles with the current playback position
+- Open shared or tapped YouTube video links directly in the MPV player
+
+### Changed
+
+- Browse now opens on the same manga, anime, or novel tab as Library
+- Jimaku subtitle search now matches live-action entries and non-SRT subtitle tracks
+
+### Fixed
+
+- Frequency badges stacking one per row and missing horizontal padding
+- Slow opening of late chapters in long web novels
+- Slow first-time Google Drive sync migration and stuck "Syncing library" notification after cancelling
+- Anime extension settings missing from backups and Google Drive sync
+- Anime downloads failing on local servers, stalling progress, or corrupting files when resumed
+- Anime library crashing when empty or after restore, and panorama cover layout not applying
+- CBZ Mokuro export sometimes crashing when reading archive images
+- Background manga OCR stalling on unloaded pages, false OCR-ready badges, and missing Mokuro export pages
+- Crashes and memory spikes when rotating into two-page landscape mode in the manga reader
+- Downloading EPUB books from novel sources creating duplicate entries in the novel library
+- Scrolling stutter, high memory usage, and unresponsive margin taps in continuous mode in the novel reader
+- Text selection stopping at page breaks in continuous mode, narrow vertical highlights, and selection menu placement in the novel reader
+- EPUB layout, illustration placement, and Japanese line-breaking issues in the novel reader
+- E-Ink lookup highlight borders, dictionary popup contrast, floating navigation buttons, and extra screen refreshes
+
+## [v2.6.0]
+
+### Added
+
+- Native EPUB reader (replacing the WebView novel reader)
+- In-book search in the novel reader
+- Highlights in the novel reader
+- Material 3 redesign for the novel reader interface
+- Multi-volume local novel series support with natural volume ordering and custom folder covers
+- Detail page for local novels showing volumes, reading progress, and character counts
+- Filter tab, expanded per-category sort modes (including character count and reading progress), and display badge toggles in the novel library
+- Optional **Continue reading** button and single-volume reading progress bar on novel library cards
+- Option to open single-volume local novels directly in the reader
+- Per-field Anki update behavior (**Field update behavior**) when **When duplicate found** is set to **Update existing**, with `Skip`, `Prepend`, `Append`, `Fill if empty`, `Overwrite if available`, and `Overwrite` modes in a dedicated screen
+- `{page}`, `{page-count}`, and `{progress}` markers for Anki exports across manga and novel readers
+- Gallery image picker in Camera OCR
+
+### Changed
+
+- Native dictionary performance and styling improvements
+- Faster incremental Google Drive sync with automatic migration from previous sync data, plus **Sync on Page Turn** and **Sync on Library & Metadata Changes** triggers
+
+### Fixed
+
+- Escaped line breaks (`\n`) showing literally in kanji definitions
+- Local `.mokuro` OCR files not being used automatically or failing to load in the manga reader
+- Downloaded anime episodes showing as not downloaded after an extension updates episode names or scanlator labels, and **Reindex downloads** not refreshing anime downloads
+- Swiping the dictionary popup horizontally to dismiss getting intercepted by vertical scrolling
+- Crashes when opening dictionaries with many styles (such as 漢字林)
+- Screen OCR using outdated dictionary profile settings until the service was restarted
+- Frequency and term tags keeping tinted/colored backgrounds in e-ink mode
+- Cancel button in the app update notification not stopping the download or dismissing the notification
+- Text-selection actions (e.g. Translate, Share, and other apps) missing from the dictionary popup and OCR sentence selection panel
+- Novel library sorting by **Last read** having no effect for local and downloaded novels
+- Custom collapsible dictionary settings and `{single-glossary-...}` Anki markers breaking after updating dictionaries whose names change
+- Blank gaps appearing while scrolling or toggling collapsible dictionaries in the native dictionary view
+- Missing separators and inline spacing in structured-content dictionaries (such as Daijirin4)
+- Vertical text spacing, cropped covers/illustrations, and blank fixed-layout image pages in the native novel reader
+- Recursive dictionary lookup breaking on supplementary Unicode characters / surrogate pairs
+- Novel reading stats showing a fake character-count jump when opening a book
+- Reimporting an EPUB showing outdated cached chapters
+- Camera OCR retake not reloading or re-running OCR on the new photo
+
+## [v2.5.8]
+
+### Changed
+
+- `{selected-glossary}` now falls back to all definitions when no dictionary was selected; new `{selected-glossary-first-fallback}` marker keeps the old first-definition fallback
+- Lapis template's main definition now uses the selected dictionary, or the first dictionary when none is selected
+
+### Fixed
+
+- Dictionary entries not honoring CSS that hides ruby text or other text, zero font sizes, and some Yomitan selectors
+- Your dictionary order not being respected in results after updating a dictionary, and expanded cards losing their state when navigating between results
+- Apps offering text-selection actions (e.g. Translate) not appearing in the long-press sentence selection panel
+- Dictionary popup and Dictionary tab showing no results on e-readers with e-ink mode enabled (and with custom CSS containing universal `::before`/`::after` rules)
+- Anki cards exporting only the selected dictionary's definitions in fields like `{glossary}` after selecting a dictionary in the popup
+- Opening an existing card in Anki from screen lookup doing nothing
+- Swiping the dictionary popup to dismiss it often scrolling the contents instead
+
+## [v2.5.7]
+
+### Added
+
+- Expanded custom CSS support in the dictionary renderer (theme variables, custom popup corners, hiding or styling headers, tabs, and action buttons, inline SVG graphics, and CSS-filtered dictionary icons)
+- Press/hold visual and haptic feedback on dictionary headers, links, navigation buttons, and popup controls
+
+### Changed
+
+- Unified the Dictionary tab with the reader popup so lookups, styling, and font size behave consistently
+- Updated hoshidicts to the latest version, bringing faster dictionary lookups and reduced storage size (existing dictionaries migrate automatically; reimporting frequency and pitch dictionaries saves additional space)
+- Swapped dictionary header action buttons so the Anki button is on the left and audio is on the far right, matching Yomitan
+- Renamed "Local OCR" / "On-device OCR (Lens)" labels in OCR settings and reader source selector to "Chrome AI"
+
+### Removed
+
+- Removed the legacy WebView dictionary renderer and its setting toggle; all dictionary popups and tabs now use the native renderer
+
+### Fixed
+
+- Importing `paddle-ocr.zip` via "Import OCR models" failing
+- Pitch accent lines not showing downward drops in the dictionary popup
+- Frequency badges touching without spacing or wrapping mid-badge
+- Flag and icon list markers clipping on the left edge, and headword furigana clipping at the top edge
+- Furigana floating too far above kanji and duplicate arrows appearing on collapsible dictionary sections (e.g. Meikyo)
+- Dictionary icons appearing dark/invisible in dark mode or missing when many icons are shown
+- Dictionary tab crashes and stability issues after results load
+- Novel Anki mining with `{cover}` failing to include the book cover
+- Novel reader bypassing the app lock screen after being killed in the background
+- Novels library top bar showing double the count for imported local novels
+- Search in the Novels library tab not working
+- Manga/webtoon lookup popup covering the matched vertical word instead of moving out of the way
+- Offline manga OCR not working even when OCR files were already downloaded locally
+- Clicking "Select All" in the OCR full-sentence popup causing Android's "Translate" option to disappear
+
 ## [v2.5.6]
 
 ### Added

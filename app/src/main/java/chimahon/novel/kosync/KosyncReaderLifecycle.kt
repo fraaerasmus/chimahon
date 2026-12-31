@@ -31,6 +31,10 @@ class KosyncReaderLifecycle(
     private fun bookDir(): File? =
         activity.intent.getStringExtra(NovelReaderActivity.EXTRA_BOOK_DIR)?.let(::File)
 
+    /** The volume row the reader was opened on, when the caller named one. */
+    private fun volumeId(): Long? =
+        activity.intent.getLongExtra(NovelReaderActivity.EXTRA_CHAPTER_ID, -1L).takeIf { it >= 0L }
+
     /**
      * Coming back after a stop: another device may have pushed a newer position while this one
      * was away. The pull writes the DB rows, then [onPulled] moves the view there.
@@ -40,7 +44,7 @@ class KosyncReaderLifecycle(
         if (!manager.canPull) return
         val bookDir = bookDir() ?: return
         activity.lifecycleScope.launch {
-            withContext(Dispatchers.IO) { runCatching { manager.pull(bookDir) }.getOrNull() }?.let(onPulled)
+            withContext(Dispatchers.IO) { runCatching { manager.pull(bookDir, volumeId()) }.getOrNull() }?.let(onPulled)
         }
     }
 
@@ -49,7 +53,8 @@ class KosyncReaderLifecycle(
         stoppedOnce = true
         if (!manager.canPush) return
         val bookDir = bookDir() ?: return
-        closingScope.launch { runCatching { manager.push(bookDir) } }
+        val volumeId = volumeId()
+        closingScope.launch { runCatching { manager.push(bookDir, volumeId) } }
     }
 
     private companion object {

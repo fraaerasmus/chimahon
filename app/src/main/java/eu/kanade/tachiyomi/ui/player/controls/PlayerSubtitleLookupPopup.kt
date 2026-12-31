@@ -66,19 +66,14 @@ internal fun PlayerSubtitleLookupPopup(
             sourceLang = source?.lang.orEmpty(),
         )
     }
-    val webView = eu.kanade.tachiyomi.ui.dictionary.rememberDictionaryPopupWebView(activeProfile.languageCode)
-
     LaunchedEffect(activeProfile) {
+        eu.kanade.tachiyomi.ui.dictionary.DictionaryNativeWarmup.warm(context)
         withContext(Dispatchers.IO) {
             repository.warmUp(getDictionaryPaths(context, activeProfile), activeProfile.id)
         }
     }
 
     BackHandler(enabled = request != null, onBack = onDismiss)
-
-    // Custom -->
-    chimahon.keybinding.PopupKeyScriptsEffect(viewModel.wordCursor, webView)
-    // Custom <--
 
     val visible = request != null
     val mediaRequest: AnkiMediaRequest? = remember(request) {
@@ -93,13 +88,17 @@ internal fun PlayerSubtitleLookupPopup(
     }
     // Custom <--
 
+    // Custom -->
+    androidx.compose.runtime.CompositionLocalProvider(
+        chimahon.keybinding.LocalPopupKeyTargets provides viewModel.wordCursor.popupTargets,
+    ) {
+    // Custom <--
     OcrLookupPopup(
         visible = visible,
         lookupString = request?.lookupString.orEmpty(),
         fullText = request?.fullText.orEmpty(),
         charOffset = request?.charOffset ?: 0,
         onDismiss = onDismiss,
-        webView = webView,
         repository = repository,
         anchorX = request?.anchorX ?: 0f,
         anchorY = request?.anchorY ?: 0f,
@@ -132,4 +131,7 @@ internal fun PlayerSubtitleLookupPopup(
         modifier = modifier,
         titleId = anime?.id?.toString(),
     )
+    // Custom -->
+    }
+    // Custom <--
 }

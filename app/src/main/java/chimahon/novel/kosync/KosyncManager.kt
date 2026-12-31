@@ -38,42 +38,44 @@ class KosyncManager(
      * right before it talks to the server, and never throws: a kosync failure must not keep the
      * book from opening.
      */
-    suspend fun pullOnOpen(bookDir: File, onSyncing: () -> Unit) {
+    suspend fun pullOnOpen(bookDir: File, volumeId: Long? = null, onSyncing: () -> Unit) {
         if (!canPull) return
         onSyncing()
-        withContext(ioDispatcher) { runCatching { pull(bookDir) } }
+        withContext(ioDispatcher) { runCatching { pull(bookDir, volumeId) } }
     }
 
     /**
      * Moves the book to a newer position from another device and returns the bookmark it became,
-     * or null when the local position stands.
+     * or null when the local position stands. [volumeId] is the DB row of the volume the reader
+     * has open, null when it was opened without naming one.
      */
-    suspend fun pull(bookDir: File): Bookmark? {
+    suspend fun pull(bookDir: File, volumeId: Long? = null): Bookmark? {
         if (!session.canPull) return null
         val document = documentId(bookDir) ?: return null
 
-        val local = positionStore.load(bookDir)
+        val local = positionStore.load(bookDir, volumeId)
         // A local position that carries no date is never replaced.
         val localSeconds = local?.let { it.lastModified?.div(1_000) ?: Long.MAX_VALUE }
         val remote = session.fetchNewer(document, localSeconds) ?: return null
         val percentage = remote.percentage ?: return null
 
         val bookmark = remoteBookmark(bookDir, remote.progress, percentage, remote.timestamp) ?: return null
-        positionStore.save(bookDir, bookmark)
-        saveState(bookDir, KosyncBookState(bookmark.characterCount, remote.timestamp))
+        positionStore.save(bookDir, bookmark, volumeId)
+        saveState(bookDir, KosyncBookState(charactersAt(bookmark, bookInfo(bookDir)), remote.timestamp))
         return bookmark
     }
 
     /** Sends the book's position unless it is the one last pulled or pushed. */
-    suspend fun push(bookDir: File) {
+    suspend fun push(bookDir: File, volumeId: Long? = null) {
         if (!session.canPush) return
-        val bookmark = positionStore.load(bookDir) ?: return
-        if (loadState(bookDir).lastSyncedCharacterCount == bookmark.characterCount) return
+        val bookmark = positionStore.load(bookDir, volumeId) ?: return
+        val bookInfo = bookInfo(bookDir)
+        val characters = charactersAt(bookmark, bookInfo)
+        if (loadState(bookDir).lastSyncedCharacterCount == characters) return
         val document = documentId(bookDir) ?: return
-        val bookInfo = withContext(ioDispatcher) { KosyncBookIndex.loadOrBuild(bookDir) }
         val totalCharacters = bookInfo?.characterCount ?: 0
         val percentage = if (totalCharacters > 0) {
-            (bookmark.characterCount.toDouble() / totalCharacters).coerceIn(0.0, 1.0)
+            (characters.toDouble() / totalCharacters).coerceIn(0.0, 1.0)
         } else {
             0.0
         }
@@ -89,7 +91,20 @@ class KosyncManager(
         }
 
         val timestamp = session.push(document, xpointer, percentage)
-        saveState(bookDir, KosyncBookState(bookmark.characterCount, timestamp))
+        saveState(bookDir, KosyncBookState(characters, timestamp))
+    }
+
+    private suspend fun bookInfo(bookDir: File): BookInfo? =
+        withContext(ioDispatcher) { KosyncBookIndex.loadOrBuild(bookDir) }
+
+    /**
+     * How many characters lie before the position. Counted from the chapter and the fraction,
+     * because the count the reader stores is the furthest one reached and does not go back when
+     * the reader does.
+     */
+    private fun charactersAt(bookmark: Bookmark, bookInfo: BookInfo?): Int {
+        val chapter = bookInfo?.chapterInfo?.get(bookmark.chapterIndex.toString()) ?: return bookmark.characterCount
+        return chapter.currentTotal + (chapter.chapterCount * bookmark.progress).roundToInt()
     }
 
     /**

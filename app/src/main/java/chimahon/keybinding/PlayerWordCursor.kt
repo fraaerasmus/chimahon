@@ -8,9 +8,7 @@ import eu.kanade.tachiyomi.ui.dictionary.getDictionaryPaths
 import eu.kanade.tachiyomi.ui.dictionary.orderLookupResultsForDisplay
 import eu.kanade.tachiyomi.ui.player.PlayerViewModel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,8 +32,8 @@ class PlayerWordCursor(
     /** The offset in [lineText] the popup is asked to open at. The player controls clear it. */
     val openAt = MutableStateFlow<Int?>(null)
 
-    private val _popupScripts = MutableSharedFlow<String>(extraBufferCapacity = 8)
-    val popupScripts = _popupScripts.asSharedFlow()
+    /** The popup's entry lists, which the player's popup fills in. */
+    val popupTargets = PopupKeyTargets()
 
     private var subtitleText = ""
 
@@ -118,8 +116,8 @@ class PlayerWordCursor(
         if (!ended.wasPaused) viewModel.unpause()
     }
 
-    fun runInPopup(script: String) {
-        if (popupOffset != null) _popupScripts.tryEmit(script)
+    fun runInPopup(command: PopupKeyCommand) {
+        if (popupOffset != null) popupTargets.run(command)
     }
 
     /** Called with the line on screen once the cursor's line has gone. A cursor on another line is dropped. */

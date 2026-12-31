@@ -24,8 +24,8 @@ class KosyncManagerTest {
     private val api = FakeKosyncApi()
     private val positions = object : KosyncPositionStore {
         var bookmark: Bookmark? = null
-        override suspend fun load(bookDir: File): Bookmark? = bookmark
-        override suspend fun save(bookDir: File, bookmark: Bookmark) {
+        override suspend fun load(bookDir: File, volumeId: Long?): Bookmark? = bookmark
+        override suspend fun save(bookDir: File, bookmark: Bookmark, volumeId: Long?) {
             this.bookmark = bookmark
         }
     }
@@ -168,6 +168,17 @@ class KosyncManagerTest {
         positions.bookmark = Bookmark(chapterIndex = 1, progress = 0.6, characterCount = 1600, lastModified = 2L)
         push()
         assertEquals(2, api.puts.size)
+    }
+
+    @Test
+    fun `going back is pushed even though the stored count stays at the furthest point`() {
+        positions.bookmark = Bookmark(chapterIndex = 1, progress = 0.5, characterCount = 1500, lastModified = 1L)
+        push()
+
+        positions.bookmark = Bookmark(chapterIndex = 0, progress = 0.2, characterCount = 1500, lastModified = 2L)
+        push()
+
+        assertEquals(listOf(0.75, 0.1), api.puts.map { it.percentage })
     }
 
     @Test

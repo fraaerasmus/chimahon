@@ -7,6 +7,9 @@ import java.lang.ref.WeakReference
 /** Popup-owned selection; populated only on a tap, never during preparation. */
 public class NativeRecursiveSelection {
     public var color: Int? = null
+    // Custom -->
+    public var languageCode: String = ""
+    // Custom <--
     public var onParentScroll: (() -> Unit)? = null
     private var view: WeakReference<NativeGlossaryView>? = null
     private var hit: NativeGlossaryHit? = null

@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -74,7 +75,6 @@ import cafe.adriel.voyager.core.model.rememberScreenModel
 import cafe.adriel.voyager.core.screen.Screen
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.currentOrThrow
-import chimahon.novel.data.BookMetadata
 import chimahon.novel.sync.ttu.SyncDirection
 import chimahon.novel.sync.ttu.SyncMode
 import chimahon.novel.sync.ttu.SyncResult
@@ -83,6 +83,7 @@ import chimahon.novel.sync.ttu.TtuSyncManager
 import eu.kanade.presentation.components.TabbedDialog
 import eu.kanade.presentation.components.TabbedDialogPaddings
 import eu.kanade.presentation.library.components.CommonMangaItemDefaults
+import eu.kanade.presentation.library.components.GlobalSearchItem
 import eu.kanade.presentation.library.components.LibraryPagerBoundary
 import eu.kanade.presentation.library.components.LibraryTabs
 import eu.kanade.presentation.library.components.LibraryToolbar
@@ -94,6 +95,7 @@ import eu.kanade.tachiyomi.data.library.NovelUpdateJob
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.home.HomeScreen
 import eu.kanade.tachiyomi.ui.library.LibraryModeTitleContent
+import chimahon.novel.ui.browse.globalsearch.GlobalNovelSearchScreen
 import chimahon.novel.ui.detail.NovelDetailScreen
 import eu.kanade.tachiyomi.ui.library.LibraryViewMode
 import eu.kanade.tachiyomi.ui.main.MainActivity
@@ -290,22 +292,24 @@ fun Screen.NovelLibraryScreen(
                     onClickSyncNow = null,
                 onClickGlobalUpdate = null,
                 onClickOpenRandomManga = {
-                    val randomBook = screenModel.getRandomBookForCurrentCategory()
-                    if (randomBook != null) {
-                        // Extraction may copy + unzip: off the main thread, then
-                        // launch like a normal tap.
-                        val randomScope = MainScope()
-                        randomScope.launch(Dispatchers.IO) {
-                            val bookDir = chimahon.novel.source.LocalNovelFiles
-                                .ensureReadableDir(context, randomBook.id)
-                                ?: chimahon.novel.data.BookStorage.getBookDirectory(context, randomBook.id)
-                            kotlinx.coroutines.withContext(Dispatchers.Main) {
-                                if (chimahon.novel.data.BookStorage.hasImportedBookContent(bookDir)) {
-                                    chimahon.novel.ui.reader.NovelReaderActivity.launch(context, bookDir)
-                                } else {
-                                    context.toast("No imported content — re-import the EPUB")
+                    val randomItem = screenModel.getRandomItemForCurrentCategory()
+                    if (randomItem != null) {
+                        val folder = randomItem.localFolder
+                        if (randomItem.isLocal && folder != null) {
+                            coroutineScope.launch(Dispatchers.IO) {
+                                val bookDir = chimahon.novel.source.LocalNovelFiles
+                                    .ensureReadableDir(context, folder)
+                                    ?: chimahon.novel.data.BookStorage.getBookDirectory(context, folder)
+                                withContext(Dispatchers.Main) {
+                                    if (chimahon.novel.data.BookStorage.hasImportedBookContent(bookDir)) {
+                                        chimahon.novel.ui.reader.NovelReaderActivity.launch(context, bookDir, randomItem.id)
+                                    } else {
+                                        context.toast("No imported content — re-import the EPUB")
+                                    }
                                 }
                             }
+                        } else {
+                            navigator.push(NovelDetailScreen.fromDbNovel(randomItem.novel))
                         }
                     }
                 },
@@ -322,9 +326,9 @@ fun Screen.NovelLibraryScreen(
             )
         },
         bottomBar = {
-            val singleSelection = if (state.selection.size == 1) state.selection.first() else null
-            val singleBook = singleSelection?.let { id -> state.books.firstOrNull { it.id == id } }
-            val ttuAvailable = ttuSyncManager?.isEnabled == true && singleBook?.title != null
+            val singleItem = state.selectedItems.singleOrNull()
+            val singleFolder = singleItem?.localFolder
+            val ttuAvailable = ttuSyncManager?.isEnabled == true && singleItem != null && singleFolder != null
             val isManualSync = ttuSyncManager?.loadSettings()?.mode == SyncMode.Manual
             NovelLibraryBottomActionMenu(
                 visible = state.selectionMode,
@@ -334,9 +338,9 @@ fun Screen.NovelLibraryScreen(
                 onDeleteClicked = screenModel::showDeleteConfirmDialog,
                 onResetClicked = screenModel::resetStatsForSelected,
                 isManualSync = isManualSync,
-                onSyncAuto = if (ttuAvailable && singleBook != null && singleBook.title != null) {
+                onSyncAuto = if (ttuAvailable) {
                     {
-                        val ref = TtuBookRef(singleBook.id, singleBook.title)
+                        val ref = TtuBookRef(singleFolder!!, singleItem!!.title)
                         ttuSyncJob = coroutineScope.launch(Dispatchers.IO) {
                             val summary = runTtuSync(
                                 listOf(ref),
@@ -345,16 +349,15 @@ fun Screen.NovelLibraryScreen(
                             withContext(Dispatchers.Main) {
                                 context.toast(summary)
                                 screenModel.clearSelection()
-                                screenModel.loadLibrary()
                             }
                         }
                     }
                 } else {
                     null
                 },
-                onSyncImport = if (ttuAvailable && singleBook != null && singleBook.title != null) {
+                onSyncImport = if (ttuAvailable) {
                     {
-                        val ref = TtuBookRef(singleBook.id, singleBook.title)
+                        val ref = TtuBookRef(singleFolder!!, singleItem!!.title)
                         ttuSyncJob = coroutineScope.launch(Dispatchers.IO) {
                             val summary = runTtuSync(
                                 listOf(ref),
@@ -363,16 +366,15 @@ fun Screen.NovelLibraryScreen(
                             withContext(Dispatchers.Main) {
                                 context.toast(summary)
                                 screenModel.clearSelection()
-                                screenModel.loadLibrary()
                             }
                         }
                     }
                 } else {
                     null
                 },
-                onSyncExport = if (ttuAvailable && singleBook != null && singleBook.title != null) {
+                onSyncExport = if (ttuAvailable) {
                     {
-                        val ref = TtuBookRef(singleBook.id, singleBook.title)
+                        val ref = TtuBookRef(singleFolder!!, singleItem!!.title)
                         ttuSyncJob = coroutineScope.launch(Dispatchers.IO) {
                             val summary = runTtuSync(
                                 listOf(ref),
@@ -425,40 +427,39 @@ fun Screen.NovelLibraryScreen(
                 context = context,
                 snackbarHostState = snackbarHostState,
                 onCategoryChange = screenModel::updateActiveCategoryIndex,
+                onGlobalSearchClicked = {
+                    navigator.push(GlobalNovelSearchScreen(state.searchQuery ?: ""))
+                },
                 entryTarget = entryTarget,
                 onEntryTargetConsumed = onEntryTargetConsumed,
                 onBoundarySwipe = onBoundarySwipe,
                 onClickBook = { item ->
-                    when (item) {
-                        is NovelLibraryItem.LocalBook -> {
-                            // Local books open the reader directly. Extract
-                            // first; anything without content prompts
-                            // re-import (the row survives file deletes).
-                            val tapScope = MainScope()
-                            tapScope.launch(Dispatchers.IO) {
-                                val bookDir = chimahon.novel.source.LocalNovelFiles
-                                    .ensureReadableDir(context, item.metadata.id)
-                                    ?: chimahon.novel.data.BookStorage
-                                        .getBookDirectory(context, item.metadata.id)
-                                val novelId = screenModel.getLocalNovelId(item.metadata.id)
-                                kotlinx.coroutines.withContext(Dispatchers.Main) {
-                                    // Content gate, not isDirectory: raw-EPUB-only
-                                    // folders exist but don't parse.
-                                    if (chimahon.novel.data.BookStorage.hasImportedBookContent(bookDir)) {
-                                        chimahon.novel.ui.reader.NovelReaderActivity
-                                            .launch(context, bookDir, novelId)
-                                    } else {
-                                        context.toast("Select the EPUB to restore this book's files")
-                                        epubPicker.launch("application/epub+zip")
-                                    }
+                    val folder = item.localFolder
+                    if (item.isLocal && folder != null && screenModel.openSingleVolumeDirectly().get()) {
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val volumes = chimahon.novel.source.LocalNovelFiles
+                                .listVolumeFiles(context, folder)
+                            if (volumes.size > 1) {
+                                withContext(Dispatchers.Main) {
+                                    navigator.push(NovelDetailScreen.fromDbNovel(item.novel))
+                                }
+                                return@launch
+                            }
+                            val bookDir = chimahon.novel.source.LocalNovelFiles
+                                .ensureReadableDir(context, folder)
+                                ?: chimahon.novel.data.BookStorage.getBookDirectory(context, folder)
+                            withContext(Dispatchers.Main) {
+                                if (chimahon.novel.data.BookStorage.hasImportedBookContent(bookDir)) {
+                                    chimahon.novel.ui.reader.NovelReaderActivity
+                                        .launch(context, bookDir, item.id)
+                                } else {
+                                    context.toast("Select the EPUB to restore this book's files")
+                                    epubPicker.launch("application/epub+zip")
                                 }
                             }
                         }
-                        is NovelLibraryItem.SourceNovel -> {
-                            navigator.push(
-                                NovelDetailScreen.fromDbNovel(item.novel),
-                            )
-                        }
+                    } else {
+                        navigator.push(NovelDetailScreen.fromDbNovel(item.novel))
                     }
                 },
             )
@@ -496,10 +497,7 @@ fun Screen.NovelLibraryScreen(
         screenModel.clearImportResult()
     }
 
-    // Reload whenever the screen is (re-)entered — catches books imported via + button
-    LaunchedEffect(Unit) {
-        screenModel.loadLibrary()
-    }
+    // The library list is purely reactive via novel_libraryView; no ON_RESUME disk scan needed.
 
     val onDismissRequest = screenModel::closeDialog
     when (val dialog = state.dialog) {
@@ -552,16 +550,17 @@ fun Screen.NovelLibraryScreen(
             )
         }
 
-        is NovelLibraryScreenModel.Dialog.EditBook -> {
-            val book = dialog.book
+        is NovelLibraryScreenModel.Dialog.EditNovel -> {
+            val novel = dialog.novel
             val dictPrefs = remember { Injekt.get<eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences>() }
             val profiles = remember { dictPrefs.profileStore.getProfiles() }
-            val novelOverrideKey = chimahon.dictionary.DictionaryProfileResolver.novelOverrideKey(book.id)
+            val overrideTargetId = novel.localFolder?.takeIf { it.isNotBlank() } ?: novel.id.toString()
+            val novelOverrideKey = chimahon.dictionary.DictionaryProfileResolver.novelOverrideKey(overrideTargetId)
             val initialOverride = remember { dictPrefs.rawProfileOverride(novelOverrideKey).get() }
 
-            var editTitle by remember { mutableStateOf(book.title ?: "") }
-            var editAuthor by remember { mutableStateOf(book.author ?: "") }
-            var editLang by remember { mutableStateOf(book.lang ?: "") }
+            var editTitle by remember { mutableStateOf(novel.title) }
+            var editAuthor by remember { mutableStateOf(novel.author ?: "") }
+            var editLang by remember { mutableStateOf(novel.lang ?: "") }
             var selectedOverride by remember { mutableStateOf(initialOverride) }
 
             val enabledLanguages = remember {
@@ -688,13 +687,14 @@ fun Screen.NovelLibraryScreen(
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val updatedBook = book.copy(
-                                title = editTitle.ifBlank { null },
-                                author = editAuthor.ifBlank { null },
-                                lang = editLang.ifBlank { null }
+                            screenModel.updateNovelMetadata(
+                                novel = novel,
+                                title = editTitle,
+                                author = editAuthor,
+                                lang = editLang,
+                                selectedOverride = selectedOverride,
                             )
-                            screenModel.updateBookMetadata(updatedBook, selectedOverride)
-                        }
+                        },
                     ) {
                         Text(stringResource(MR.strings.action_save))
                     }
@@ -711,6 +711,7 @@ fun Screen.NovelLibraryScreen(
             TabbedDialog(
                 onDismissRequest = onDismissRequest,
                 tabTitles = persistentListOf(
+                    stringResource(MR.strings.action_filter),
                     stringResource(MR.strings.action_sort),
                     stringResource(MR.strings.action_display),
                 ),
@@ -721,27 +722,73 @@ fun Screen.NovelLibraryScreen(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     when (page) {
-                        0 -> { // Sort Tab
+                        0 -> { // Filter Tab (TriState parity with Manga)
+                            val filterDownloaded by screenModel.filterDownloaded().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.label_downloaded),
+                                state = filterDownloaded,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterDownloaded) },
+                            )
+                            val filterUnread by screenModel.filterUnread().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.action_filter_unread),
+                                state = filterUnread,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterUnread) },
+                            )
+                            val filterStarted by screenModel.filterStarted().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.label_started),
+                                state = filterStarted,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterStarted) },
+                            )
+                            val filterBookmarked by screenModel.filterBookmarked().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.action_filter_bookmarked),
+                                state = filterBookmarked,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterBookmarked) },
+                            )
+                            val filterCompleted by screenModel.filterCompleted().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.completed),
+                                state = filterCompleted,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterCompleted) },
+                            )
+                            val filterLocal by screenModel.filterLocal().collectAsState()
+                            tachiyomi.presentation.core.components.TriStateItem(
+                                label = stringResource(MR.strings.local_source),
+                                state = filterLocal,
+                                onClick = { screenModel.toggleFilter(tachiyomi.domain.library.service.NovelLibraryPreferences::filterLocal) },
+                            )
+                        }
+
+                        1 -> { // Sort Tab (per-category sort)
+                            val (activeSortMode, activeSortDescending) = state.activeSortForCurrentCategory()
                             val options = listOf(
-                                MR.strings.action_sort_alpha to NovelLibraryScreenModel.SortMode.Alphabetical,
-                                MR.strings.action_sort_date_added to NovelLibraryScreenModel.SortMode.DateAdded,
-                                MR.strings.action_sort_last_read to NovelLibraryScreenModel.SortMode.LastRead,
+                                stringResource(MR.strings.action_sort_alpha) to NovelLibraryScreenModel.SortMode.Alphabetical,
+                                stringResource(MR.strings.action_sort_last_read) to NovelLibraryScreenModel.SortMode.LastRead,
+                                stringResource(MR.strings.action_sort_date_added) to NovelLibraryScreenModel.SortMode.DateAdded,
+                                stringResource(MR.strings.action_sort_unread_count) to NovelLibraryScreenModel.SortMode.UnreadCount,
+                                stringResource(MR.strings.action_sort_total) to NovelLibraryScreenModel.SortMode.TotalChapters,
+                                "Reading progress" to NovelLibraryScreenModel.SortMode.ReadingProgress,
+                                "Character count" to NovelLibraryScreenModel.SortMode.CharacterCount,
+                                stringResource(MR.strings.action_sort_last_manga_update) to NovelLibraryScreenModel.SortMode.LastUpdate,
+                                stringResource(MR.strings.action_sort_random) to NovelLibraryScreenModel.SortMode.Random,
                             )
 
-                            options.map { (titleRes, mode) ->
+                            options.forEach { (label, mode) ->
                                 SortItem(
-                                    label = stringResource(titleRes),
-                                    sortDescending = if (state.sortMode == mode) state.sortDescending else null,
+                                    label = label,
+                                    sortDescending = if (activeSortMode == mode) activeSortDescending else null,
                                     onClick = {
-                                        val isTogglingDirection = state.sortMode == mode
-                                        val newDescending = if (isTogglingDirection) !state.sortDescending else state.sortDescending
+                                        val isTogglingDirection = activeSortMode == mode
+                                        val newDescending = if (isTogglingDirection) !activeSortDescending else activeSortDescending
                                         screenModel.setSort(mode, newDescending)
                                     },
                                 )
                             }
                         }
 
-                        1 -> { // Display Tab
+                        2 -> { // Display Tab
                             val displayMode by screenModel.getDisplayMode().collectAsState()
 
                             SettingsChipRow(MR.strings.action_display_mode) {
@@ -775,6 +822,32 @@ fun Screen.NovelLibraryScreen(
                                 )
                             }
 
+                            HeadingItem(MR.strings.overlay_header)
+                            CheckboxItem(
+                                label = stringResource(MR.strings.action_display_download_badge),
+                                pref = screenModel.downloadBadge(),
+                            )
+                            CheckboxItem(
+                                label = stringResource(MR.strings.action_display_unread_badge),
+                                pref = screenModel.unreadBadge(),
+                            )
+                            CheckboxItem(
+                                label = stringResource(MR.strings.action_display_local_badge),
+                                pref = screenModel.localBadge(),
+                            )
+                            CheckboxItem(
+                                label = stringResource(MR.strings.action_display_language_badge),
+                                pref = screenModel.languageBadge(),
+                            )
+                            CheckboxItem(
+                                label = "Reading progress bar",
+                                pref = screenModel.progressBadge(),
+                            )
+                            CheckboxItem(
+                                label = stringResource(MR.strings.action_display_show_continue_reading_button),
+                                pref = screenModel.showContinueReadingButton(),
+                            )
+
                             HeadingItem(MR.strings.tabs_header)
                             CheckboxItem(
                                 label = stringResource(MR.strings.action_display_show_tabs),
@@ -787,6 +860,10 @@ fun Screen.NovelLibraryScreen(
                             CheckboxItem(
                                 label = stringResource(MR.strings.action_display_show_number_of_items),
                                 pref = screenModel.showNumberOfItems(),
+                            )
+                            CheckboxItem(
+                                label = "Open single-volume novels directly in reader",
+                                pref = screenModel.openSingleVolumeDirectly(),
                             )
                         }
                     }
@@ -808,6 +885,7 @@ fun NovelLibraryContent(
     context: android.content.Context,
     snackbarHostState: SnackbarHostState,
     onCategoryChange: (Int) -> Unit,
+    onGlobalSearchClicked: () -> Unit,
     entryTarget: LibraryPagerBoundary? = null,
     onEntryTargetConsumed: () -> Unit = {},
     onBoundarySwipe: (LibraryPagerBoundary) -> Unit = {},
@@ -856,7 +934,7 @@ fun NovelLibraryContent(
                 },
                 pagerState = pagerState,
                 getItemCountForCategory = { cat ->
-                    if (showNumberOfItems) {
+                    if (showNumberOfItems || !state.searchQuery.isNullOrEmpty()) {
                         state.displayedCategories.find {
                             (if (it.isSystemCategory) 0L else it.id.hashCode().toLong()) == cat.id
                         }?.let { state.getItemCountForCategory(it) }
@@ -883,6 +961,18 @@ fun NovelLibraryContent(
                 }
             },
         ) {
+            if (state.displayedCategories.isEmpty()) {
+                NovelLibraryEmptyPage(
+                    searchQuery = state.searchQuery,
+                    onGlobalSearchClicked = onGlobalSearchClicked,
+                    emptyStringRes = if (!state.searchQuery.isNullOrBlank()) {
+                        MR.strings.no_results_found
+                    } else {
+                        MR.strings.information_empty_library
+                    },
+                    contentPadding = contentPadding,
+                )
+            } else {
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
@@ -894,22 +984,19 @@ fun NovelLibraryContent(
                     ),
                 verticalAlignment = Alignment.Top,
             ) { page ->
-                val category = state.displayedCategories[page]
+                val category = state.displayedCategories.getOrNull(page) ?: return@HorizontalPager
                 val items = state.getItemsForCategory(category)
 
-                if (items.isEmpty() && !state.searchQuery.isNullOrBlank()) {
-                    EmptyScreen(
-                        stringRes = MR.strings.no_results_found,
-                        modifier = Modifier
-                            .padding(bottom = contentPadding.calculateBottomPadding())
-                            .padding(8.dp),
-                    )
-                } else if (items.isEmpty()) {
-                    EmptyScreen(
-                        stringRes = MR.strings.information_no_manga_category,
-                        modifier = Modifier
-                            .padding(bottom = contentPadding.calculateBottomPadding())
-                            .padding(8.dp),
+                if (items.isEmpty()) {
+                    NovelLibraryEmptyPage(
+                        searchQuery = state.searchQuery,
+                        onGlobalSearchClicked = onGlobalSearchClicked,
+                        emptyStringRes = if (!state.searchQuery.isNullOrBlank()) {
+                            MR.strings.no_results_found
+                        } else {
+                            MR.strings.information_no_manga_category
+                        },
+                        contentPadding = contentPadding,
                     )
                 } else if (displayMode == LibraryDisplayMode.List) {
                     NovelLibraryList(
@@ -917,6 +1004,7 @@ fun NovelLibraryContent(
                         state = state,
                         screenModel = screenModel,
                         onClickBook = onClickBook,
+                        onGlobalSearchClicked = onGlobalSearchClicked,
                         contentPadding = contentPadding,
                     )
                 } else {
@@ -927,9 +1015,11 @@ fun NovelLibraryContent(
                         state = state,
                         screenModel = screenModel,
                         onClickBook = onClickBook,
+                        onGlobalSearchClicked = onGlobalSearchClicked,
                         contentPadding = contentPadding,
                     )
                 }
+            }
             }
         }
     }
@@ -942,22 +1032,73 @@ fun NovelLibraryContent(
 // ---------------------------------------------------------------------------
 
 @Composable
+private fun NovelLibraryEmptyPage(
+    searchQuery: String?,
+    onGlobalSearchClicked: () -> Unit,
+    emptyStringRes: dev.icerock.moko.resources.StringResource,
+    contentPadding: PaddingValues,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(bottom = contentPadding.calculateBottomPadding())
+            .verticalScroll(rememberScrollState()),
+    ) {
+        if (!searchQuery.isNullOrEmpty()) {
+            GlobalSearchItem(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.CenterHorizontally),
+                searchQuery = searchQuery,
+                onClick = onGlobalSearchClicked,
+            )
+        }
+        EmptyScreen(
+            stringRes = emptyStringRes,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
 private fun NovelLibraryList(
     items: List<NovelLibraryItem>,
     state: NovelLibraryScreenModel.State,
     screenModel: NovelLibraryScreenModel,
     onClickBook: (NovelLibraryItem) -> Unit,
+    onGlobalSearchClicked: () -> Unit,
     contentPadding: PaddingValues,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val showDownloadBadge by screenModel.downloadBadge().collectAsState()
+    val showUnreadBadge by screenModel.unreadBadge().collectAsState()
+    val showLocalBadge by screenModel.localBadge().collectAsState()
+    val showLanguageBadge by screenModel.languageBadge().collectAsState()
+    val showProgressBadge by screenModel.progressBadge().collectAsState()
+    val showContinueButton by screenModel.showContinueReadingButton().collectAsState()
+
     FastScrollLazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding()) + PaddingValues(vertical = 8.dp),
     ) {
-        items(items, key = { it.id }) { book ->
-            val isSelected = state.selection.contains(book.id)
+        if (!state.searchQuery.isNullOrEmpty()) {
+            item(contentType = { "library_global_search_item" }) {
+                GlobalSearchItem(
+                    modifier = Modifier.fillMaxWidth(),
+                    searchQuery = state.searchQuery,
+                    onClick = onGlobalSearchClicked,
+                )
+            }
+        }
+        items(
+            items = items,
+            contentType = { "novel_library_list_item" },
+        ) { book ->
+            val isSelected = book.id in state.selection
             val coverData = tachiyomi.domain.manga.model.MangaCover(
-                mangaId = book.id.hashCode().toLong(),
-                sourceId = -1L,
+                mangaId = book.id,
+                sourceId = book.novel.source,
                 isMangaFavorite = true,
                 ogUrl = book.coverUrl,
                 lastModified = book.coverLastModified,
@@ -971,46 +1112,55 @@ private fun NovelLibraryList(
                 }
             }
 
-            val bookLang = when (book) {
-                is NovelLibraryItem.LocalBook -> book.metadata.lang
-                is NovelLibraryItem.SourceNovel -> null
-            }
+            val bookLang = book.lang
+            val unreadCount = book.unreadCount
+            val progressPct = (book.readingProgress * 100.0).toInt().coerceIn(0, 100)
+            val isLocal = book.isLocal
 
             eu.kanade.presentation.library.components.MangaListItem(
                 isSelected = isSelected,
                 title = book.title,
                 coverData = coverData,
                 badge = {
-                    if (book is NovelLibraryItem.SourceNovel && book.downloadCount > 0) {
-                        eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount.toLong())
+                    if (showDownloadBadge && !isLocal && book.downloadCount > 0L) {
+                        eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount)
                     }
-                    if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                        eu.kanade.presentation.library.components.UnreadBadge(
-                            count = book.unreadCount.toLong(),
-                        )
+                    if (showUnreadBadge && unreadCount > 0L) {
+                        eu.kanade.presentation.library.components.UnreadBadge(count = unreadCount)
                     }
-                    if (!bookLang.isNullOrBlank()) {
+                    if (showProgressBadge && book.totalChapters <= 1L && progressPct in 1..99) {
+                        tachiyomi.presentation.core.components.Badge(text = "$progressPct%")
+                    }
+                    if ((showLocalBadge && isLocal) || (showLanguageBadge && !bookLang.isNullOrBlank())) {
                         eu.kanade.presentation.library.components.LanguageBadge(
-                            isLocal = true,
-                            sourceLanguage = bookLang,
+                            isLocal = showLocalBadge && isLocal,
+                            sourceLanguage = if (showLanguageBadge) bookLang.orEmpty() else "",
                         )
-                    }
-                    if (book is NovelLibraryItem.LocalBook && book.metadata.id in state.booksWithoutContent) {
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer,
-                        ) {
-                            androidx.compose.material3.Text(
-                                text = "MISSING",
-                                modifier = androidx.compose.ui.Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
-                            )
-                        }
                     }
                 },
                 onLongClick = onLongClick,
                 onClick = onClick,
+                onClickContinueReading = if (showContinueButton && unreadCount > 0L) {
+                    {
+                        if (isLocal) {
+                            scope.launch {
+                                val target = screenModel.resolveContinueTarget(book)
+                                if (target != null) {
+                                    chimahon.novel.ui.reader.NovelReaderActivity.launch(
+                                        context = context,
+                                        bookDir = target.first,
+                                        novelId = target.second,
+                                        chapterId = target.third,
+                                    )
+                                } else {
+                                    onClickBook(book)
+                                }
+                            }
+                        } else {
+                            onClickBook(book)
+                        }
+                    }
+                } else null,
             )
         }
     }
@@ -1024,8 +1174,18 @@ private fun NovelLibraryGrid(
     state: NovelLibraryScreenModel.State,
     screenModel: NovelLibraryScreenModel,
     onClickBook: (NovelLibraryItem) -> Unit,
+    onGlobalSearchClicked: () -> Unit,
     contentPadding: PaddingValues,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val showDownloadBadge by screenModel.downloadBadge().collectAsState()
+    val showUnreadBadge by screenModel.unreadBadge().collectAsState()
+    val showLocalBadge by screenModel.localBadge().collectAsState()
+    val showLanguageBadge by screenModel.languageBadge().collectAsState()
+    val showProgressBadge by screenModel.progressBadge().collectAsState()
+    val showContinueButton by screenModel.showContinueReadingButton().collectAsState()
+
     FastScrollLazyVerticalGrid(
         modifier = Modifier.fillMaxSize(),
         columns = if (columns == 0) GridCells.Adaptive(128.dp) else GridCells.Fixed(columns),
@@ -1033,11 +1193,25 @@ private fun NovelLibraryGrid(
         horizontalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridHorizontalSpacer),
         verticalArrangement = Arrangement.spacedBy(CommonMangaItemDefaults.GridVerticalSpacer),
     ) {
-        items(items, key = { it.id }) { book ->
-            val isSelected = state.selection.contains(book.id)
+        if (!state.searchQuery.isNullOrEmpty()) {
+            item(
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = { "library_global_search_item" },
+            ) {
+                GlobalSearchItem(
+                    searchQuery = state.searchQuery,
+                    onClick = onGlobalSearchClicked,
+                )
+            }
+        }
+        items(
+            items = items,
+            contentType = { "novel_library_grid_item" },
+        ) { book ->
+            val isSelected = book.id in state.selection
             val coverData = tachiyomi.domain.manga.model.MangaCover(
-                mangaId = book.id.hashCode().toLong(),
-                sourceId = -1L,
+                mangaId = book.id,
+                sourceId = book.novel.source,
                 isMangaFavorite = true,
                 ogUrl = book.coverUrl,
                 lastModified = book.coverLastModified,
@@ -1051,79 +1225,64 @@ private fun NovelLibraryGrid(
                 }
             }
 
-            val bookLang = when (book) {
-                is NovelLibraryItem.LocalBook -> book.metadata.lang
-                is NovelLibraryItem.SourceNovel -> null
-            }
+            val bookLang = book.lang
             val bookTitle = if (displayMode == LibraryDisplayMode.CoverOnlyGrid) null else book.title
+            val unreadCount = book.unreadCount
+            val isLocal = book.isLocal
 
-            val ghostBadge: @Composable (androidx.compose.foundation.layout.RowScope.() -> Unit)? =
+            val singleVolumeProgress = if (showProgressBadge && book.totalChapters <= 1L && book.readingProgress > 0.0 && book.readingProgress < 1.0) {
+                book.readingProgress.toFloat()
+            } else null
+
+            val badgeStart: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                if (showDownloadBadge && !isLocal && book.downloadCount > 0L) {
+                    eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount)
+                }
+                if (showUnreadBadge && unreadCount > 0L) {
+                    eu.kanade.presentation.library.components.UnreadBadge(count = unreadCount)
+                }
+            }
+            val badgeEnd: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
+                if ((showLocalBadge && isLocal) || (showLanguageBadge && !bookLang.isNullOrBlank())) {
+                    eu.kanade.presentation.library.components.LanguageBadge(
+                        isLocal = showLocalBadge && isLocal,
+                        sourceLanguage = if (showLanguageBadge) bookLang.orEmpty() else "",
+                    )
+                }
+            }
+            val continueAction: (() -> Unit)? = if (showContinueButton && unreadCount > 0L) {
                 {
-                    if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                        eu.kanade.presentation.library.components.UnreadBadge(
-                            count = book.unreadCount.toLong(),
-                        )
-                    }
-                    if (book is NovelLibraryItem.SourceNovel && book.downloadCount > 0) {
-                        eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount.toLong())
-                    }
-                    if (book is NovelLibraryItem.LocalBook && book.metadata.id !in state.booksWithoutContent) {
-                        eu.kanade.presentation.library.components.UnreadBadge(count = 1)
-                    }
-                    if (book is NovelLibraryItem.LocalBook && book.metadata.id in state.booksWithoutContent) {
-                        androidx.compose.material3.Surface(
-                            shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                            color = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer,
-                        ) {
-                            androidx.compose.material3.Text(
-                                text = "MISSING",
-                                modifier = androidx.compose.ui.Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
-                            )
+                    if (isLocal) {
+                        scope.launch {
+                            val target = screenModel.resolveContinueTarget(book)
+                            if (target != null) {
+                                chimahon.novel.ui.reader.NovelReaderActivity.launch(
+                                    context = context,
+                                    bookDir = target.first,
+                                    novelId = target.second,
+                                    chapterId = target.third,
+                                )
+                            } else {
+                                onClickBook(book)
+                            }
                         }
+                    } else {
+                        onClickBook(book)
                     }
                 }
+            } else null
 
             if (displayMode == LibraryDisplayMode.ComfortableGrid) {
                 eu.kanade.presentation.library.components.MangaComfortableGridItem(
                     isSelected = isSelected,
                     title = bookTitle ?: "",
                     coverData = coverData,
-                    coverBadgeStart = {
-                        if (book is NovelLibraryItem.SourceNovel && book.downloadCount > 0) {
-                            eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount.toLong())
-                        }
-                        if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                            eu.kanade.presentation.library.components.UnreadBadge(count = book.unreadCount.toLong())
-                        }
-                    },
-                    coverBadgeEnd = {
-                        if (!bookLang.isNullOrBlank()) {
-                            eu.kanade.presentation.library.components.LanguageBadge(
-                                isLocal = book is NovelLibraryItem.LocalBook,
-                                sourceLanguage = bookLang,
-                            )
-                        }
-                        if (book is NovelLibraryItem.LocalBook && book.metadata.id in state.booksWithoutContent) {
-                            androidx.compose.material3.Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer,
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = "MISSING",
-                                    modifier = androidx.compose.ui.Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
-                    },
+                    coverBadgeStart = badgeStart,
+                    coverBadgeEnd = badgeEnd,
+                    coverProgress = singleVolumeProgress,
                     onLongClick = onLongClick,
                     onClick = onClick,
-                    onClickContinueReading = if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                        { onClickBook(book) }
-                    } else null,
+                    onClickContinueReading = continueAction,
                     usePanoramaCover = false,
                 )
             } else {
@@ -1131,40 +1290,12 @@ private fun NovelLibraryGrid(
                     isSelected = isSelected,
                     title = bookTitle,
                     coverData = coverData,
-                    coverBadgeStart = {
-                        if (book is NovelLibraryItem.SourceNovel && book.downloadCount > 0) {
-                            eu.kanade.presentation.library.components.DownloadsBadge(count = book.downloadCount.toLong())
-                        }
-                        if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                            eu.kanade.presentation.library.components.UnreadBadge(count = book.unreadCount.toLong())
-                        }
-                    },
-                    coverBadgeEnd = {
-                        if (!bookLang.isNullOrBlank()) {
-                            eu.kanade.presentation.library.components.LanguageBadge(
-                                isLocal = book is NovelLibraryItem.LocalBook,
-                                sourceLanguage = bookLang,
-                            )
-                        }
-                        if (book is NovelLibraryItem.LocalBook && book.metadata.id in state.booksWithoutContent) {
-                            androidx.compose.material3.Surface(
-                                shape = androidx.compose.foundation.shape.RoundedCornerShape(4.dp),
-                                color = androidx.compose.material3.MaterialTheme.colorScheme.errorContainer,
-                            ) {
-                                androidx.compose.material3.Text(
-                                    text = "MISSING",
-                                    modifier = androidx.compose.ui.Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                                    color = androidx.compose.material3.MaterialTheme.colorScheme.onErrorContainer,
-                                )
-                            }
-                        }
-                    },
+                    coverBadgeStart = badgeStart,
+                    coverBadgeEnd = badgeEnd,
+                    coverProgress = singleVolumeProgress,
                     onLongClick = onLongClick,
                     onClick = onClick,
-                    onClickContinueReading = if (book is NovelLibraryItem.SourceNovel && book.unreadCount > 0) {
-                        { onClickBook(book) }
-                    } else null,
+                    onClickContinueReading = continueAction,
                 )
             }
         }

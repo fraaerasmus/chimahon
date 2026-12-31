@@ -48,7 +48,6 @@ import com.github.chrisbanes.photoview.PhotoView
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.tachiyomi.data.coil.cropBorders
 import eu.kanade.tachiyomi.data.coil.customDecoder
-import eu.kanade.tachiyomi.ui.dictionary.getDictionaryBootstrapHtml
 import eu.kanade.tachiyomi.ui.dictionary.getDictionaryPaths
 import eu.kanade.tachiyomi.ui.reader.setting.ReaderPreferences.LandscapeZoomScaleType
 import eu.kanade.tachiyomi.util.system.animatorDurationScale
@@ -799,6 +798,10 @@ open class ReaderPageImageView @JvmOverloads constructor(
             ),
         )
     }
+
+    internal val isEInkSelectionMode: Boolean
+        get() = config?.eInkMode == true ||
+            uy.kohesive.injekt.Injekt.get<eu.kanade.tachiyomi.ui.dictionary.DictionaryPreferences>().eInkMode().get()
 
     /**
      * Clear all OCR state. Called by [PagerPageHolder] when page is detached.

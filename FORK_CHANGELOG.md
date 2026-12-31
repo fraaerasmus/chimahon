@@ -374,6 +374,15 @@ changelog is `CHANGELOG.md` (kept as a byte-clean mirror).
   onto that. Upstream's Yomitan non-lemma resolution sits after the fork's `GenericLookup`
   branch, which already follows form-of entries to their lemma. OCR taps on the screen
   overlay keep starting at the word start and use upstream's per-line anchor.
+- Upstream v2.6.1 merge (2026-12-31): eleven conflicts. Upstream removed the WebView novel
+  reader and dictionary renderer, so what the fork did in their scripts moved to the native
+  ones: French lookups in novels and inside the popup start at the word start (`aujourd'hui`,
+  `peut-être`), "form of" glossary entries stay readable, and the player's popup keys (entry,
+  scroll, word audio, add card) drive the native popup. Local EPUBs are now one database row
+  per volume, and KOReader sync reads and writes that row, for each volume of a series
+  separately. Going back in a book is now sent to KOReader too; the reader's stored count only
+  ever grows, and the sync used to compare that. Upstream's desktop port came after v2.6.1 and
+  is not included.
 
 ## Dropped (superseded by upstream)
 

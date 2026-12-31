@@ -126,8 +126,7 @@ Adding the usual things:
   A row that sits between upstream's rows is one fenced line naming it.
 - **A YouTube option:** a property in `YouTubeCustomPreferences` and a `CheckboxRow` or
   `RadioRow` in `YouTubeCustomSettings`.
-- **A language-specific lookup rule:** in `LookupTextScanner` and `LookupPolicy`, and the same
-  rule in `assets/shared/lookup-scanner.js`.
+- **A language-specific lookup rule:** in `LookupTextScanner` and `LookupPolicy`.
 
 ### Replaced upstream blocks
 
@@ -145,7 +144,6 @@ the merge conflicts here and the fork side has to be updated by hand.
 | `ui/reader/viewer/OcrLookupPopup.kt`, `ui/library/novels/ChimaReaderActivity.kt` | highlight count and offset from the matched text | `LookupPolicy.highlightFor` |
 | `ui/library/novels/NovelLibraryScreen.kt` | the add button | `NovelImportFab` |
 | `chimahon/dictionary/DeinflectorHelpers.kt` | the loop in `RuleDeinflector.deinflect` | fenced in place |
-| `assets/dictionary/renderer.js` | the tapped word as a plain string | fenced in place |
 
 Upstream symbols whose visibility the fork widens (each is one fenced token; do not add more,
 copy a small constant instead):
@@ -162,7 +160,9 @@ copy a small constant instead):
   device id is app state, so neither enters a backup by default. The novel reader calls
   `KosyncManager.pullOnOpen` from `ReaderScreen` and `KosyncReaderLifecycle` from
   `ChimaReaderActivity`; the manga reader holds one `MangaKosyncReaderHook`.
-  `NovelDbPositionStore` is the bridge to upstream's DB-first reader, and
+  `NovelDbPositionStore` is the bridge to upstream's DB-first reader: a local EPUB is one row per
+  volume with the chapter in `spineIndex`, a source novel is one row per chapter, and it has to
+  pick the row the way `ReaderViewModel` does.
   `jumpToSyncedPosition` in the novel `ReaderViewModel` is the one method that has to live in
   upstream's class.
 - **OPDS:** `chimahon/custom/opds` (browser, feed parser, client, `OpdsComicImporter`) and its
@@ -179,8 +179,9 @@ copy a small constant instead):
 - **Player key bindings:** `chimahon/keybinding`. `KeyAction` is the registry: each entry
   declares its screen, heading, title and argument. Bindings are stored one preference per
   screen (`pref_key_bindings_<screen>`), so a reader can get its own set later without a
-  migration, and the player reads them live. `PlayerWordCursor` holds the key cursor; `NativeWordCursorEffects` and
-  `PopupKeyScriptsEffect` connect it to the subtitle line and the popup. Since upstream v2.5.0
+  migration, and the player reads them live. `PlayerWordCursor` holds the key cursor; `NativeWordCursorEffects`
+  connects it to the subtitle line. Keys reach the popup through `PopupKeyTargets`: the player
+  provides it around its popup, each entry list registers itself, and the newest list gets the key. Since upstream v2.5.0
   mpv draws the subtitles itself, so the cursor reads the line, and the boxes of its characters,
   from mpv's `sub-text-geometry` (`NativeSubtitleLookup`), and opens the popup by tapping the
   middle of the word's first character through upstream's own tap handler. `cycleSubtitle` stays
@@ -204,8 +205,10 @@ copy a small constant instead):
   `DeinflectedLookup`, `LookupPolicy` and `LookupLanguage`; `chimahon/custom/lookup` holds
   `GenericLookup`, the one lookup both the popup and the Dictionary tab run for every language
   but Japanese, and, in `app`, `OcrLookup` for taps on OCR text. Elisions (`l'homme`) are
-  upstream's to strip, in `FrenchTextPreprocessors`. `assets/shared/lookup-scanner.js` is the
-  same scanner for the WebViews and has to be kept in step with the Kotlin one by hand.
+  upstream's to strip, in `FrenchTextPreprocessors`. Since upstream v2.6.0
+  nothing is drawn in a WebView, and the native renderers get the same rules through three small
+  adapters: `NovelLookupStart` (word starts in the novel reader), `PopupTextLookup` (taps inside
+  the popup) and `DeinflectionGlossary` (readable "form of" entries).
 - **Smaller pieces:** the ComicInfo `LanguageISO` field (`core-metadata` and
   `domain/manga/model/Manga.kt`), the `{secondary-subtitle}` Anki marker (`AnkiCardCreator`,
   `MediaInfo`, filled from mpv's `secondary-sub-text`), the playback log switch (`AniyomiMPVView`, `AdvancedPlayerPreferences`).

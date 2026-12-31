@@ -54,6 +54,9 @@ data class Cloze(
 data class MediaInfo(
     val mangaTitle: String,
     val chapterName: String,
+    val page: Int? = null,
+    val pageCount: Int? = null,
+    val progress: Double? = null,
     // Custom -->
     val secondarySubtitle: String = "",
     // Custom <--
@@ -112,6 +115,12 @@ object HoshiDicts {
     external fun lookup(session: Long, text: String, maxResults: Int, scanLength: Int): Array<LookupResult>
     // DICT_PROFILE: used only by explicitly enabled captures.
     external fun lookupProfiled(session: Long, text: String, maxResults: Int, scanLength: Int, requestId: Long): Array<LookupResult>
+
+    /** Longest matched code-point length without materializing glossaries, frequencies, or pitches. */
+    external fun matchLength(session: Long, text: String, scanLength: Int = 16): Int
+
+    /** Fast existence probe in loaded term dictionaries without materializing any entry data. */
+    external fun hasTerm(session: Long, text: String): Boolean
 
     /** Groups the session's last lookup into cards in C++; returns the binary blob. */
     external fun cards(session: Long, groupTerms: Boolean): ByteArray

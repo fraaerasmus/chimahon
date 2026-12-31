@@ -45,9 +45,6 @@ jobs:
           git fetch --quiet upstream main
           python3 .github/scripts/custom_fence_audit.py --base "$(git merge-base HEAD upstream/main)"
 
-      - name: Run lookup scanner and renderer tests
-        run: node --test chimahon/src/test/js/*.test.mjs
-
       - name: Set up JDK
         uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
         with:
